@@ -68,10 +68,10 @@ using DifferentialEquations
 sol = solve(prob)
 ```
 
-If the model contains an experiment annotation like:
+You can add an experiment annotation inside the model, after the equations and before `end 'FirstOrder';`.
 
 ```modelica
-annotation(experiment(StartTime = 0, StopTime = 2.0, Tolerance = 1e-06, Interval = 0.004))
+annotation(experiment(StartTime = 0, StopTime = 2.0, Tolerance = 1e-06, Interval = 0.004));
 ```
 
 `create_odeproblem` takes the time span from `StartTime` and `StopTime` when an experiment

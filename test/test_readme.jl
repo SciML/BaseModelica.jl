@@ -1,5 +1,6 @@
 using BaseModelica
 using Test
+import OrdinaryDiffEq
 
 function readme_model_syntax(model)
     BaseModelica.ANTLR_INITIALIZED[] || BaseModelica.init_antlr_parser()
@@ -41,7 +42,11 @@ end
             parse_example = only(filter(code -> occursin("parse_basemodelica(", code), examples))
             problem_example = only(filter(code -> occursin("create_odeproblem(", code), examples))
             @test include_string(@__MODULE__, parse_example, "README.md") isa BaseModelica.System
-            @test include_string(@__MODULE__, problem_example, "README.md") isa BaseModelica.ODEProblem
+            prob = include_string(@__MODULE__, problem_example, "README.md")
+            @test prob isa BaseModelica.ODEProblem
+            sol = OrdinaryDiffEq.solve(prob)
+            @test sol.t[end] == 1.0
+            @test isapprox(only(sol.u[end]), 1 - exp(-1); atol = 1.0e-5)
         end
     end
 end
