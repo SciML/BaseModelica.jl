@@ -1,6 +1,27 @@
 using BaseModelica
 using Test
 
+function readme_model_syntax(model)
+    BaseModelica.ANTLR_INITIALIZED[] || BaseModelica.init_antlr_parser()
+    antlr = BaseModelica.antlr4[]
+    lexer = BaseModelica.BaseModelicaLexer[](antlr.InputStream(model))
+    lexer_errors = Ref(0)
+    listener = BaseModelica.pyimport("types").SimpleNamespace(;
+        syntaxError = (_...) -> (lexer_errors[] += 1)
+    )
+    lexer.addErrorListener(listener)
+
+    tokens = antlr.CommonTokenStream(lexer)
+    tokens.fill()
+    parser = BaseModelica.BaseModelicaParser[](tokens)
+    parser.baseModelica()
+    return (;
+        lexer_errors = lexer_errors[],
+        parser_errors = BaseModelica.pyconvert(Int, parser.getNumberOfSyntaxErrors()),
+        reached_eof = BaseModelica.pyconvert(Bool, tokens.LA(1) == antlr.Token.EOF),
+    )
+end
+
 @testset "README example" begin
     readme = read(joinpath(pkgdir(BaseModelica), "README.md"), String)
     model = match(r"(?ms)^```modelica\n(.*?)^```$", readme).captures[1]
@@ -9,16 +30,18 @@ using Test
             block in eachmatch(r"(?ms)^```julia\n(using BaseModelica\b.*?)^```$", readme)
     ]
 
-    tree = BaseModelica.parse_with_antlr(String(model))
-    @test BaseModelica.pyconvert(Int, tree.parser.getNumberOfSyntaxErrors()) == 0
+    syntax = readme_model_syntax(model)
+    @test syntax.lexer_errors == 0
+    @test syntax.parser_errors == 0
+    @test syntax.reached_eof
 
     mktempdir() do dir
         write(joinpath(dir, "ExampleFirstOrder.bmo"), model)
         cd(dir) do
             parse_example = only(filter(code -> occursin("parse_basemodelica(", code), examples))
             problem_example = only(filter(code -> occursin("create_odeproblem(", code), examples))
-            @test include_string(@__MODULE__, replace(parse_example, "path/to/" => ""), "README.md") isa BaseModelica.System
-            @test include_string(@__MODULE__, replace(problem_example, "path/to/" => ""), "README.md") isa BaseModelica.ODEProblem
+            @test include_string(@__MODULE__, parse_example, "README.md") isa BaseModelica.System
+            @test include_string(@__MODULE__, problem_example, "README.md") isa BaseModelica.ODEProblem
         end
     end
 end
