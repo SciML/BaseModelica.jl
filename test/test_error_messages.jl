@@ -157,3 +157,118 @@ using ParserCombinator
         @test isa(result, BaseModelica.BaseModelicaPackage)
     end
 end
+
+@testset "Error Messages (ANTLR Parser)" begin
+    # Syntax errors must throw instead of being printed to stderr while a partial model
+    # is silently returned.
+    @testset "Syntax error throws" begin
+        invalid_modelica = """//! base 0.1.0
+        package Test
+          model TestModel
+            Real x;
+          equation
+            der(x) = -x +;
+          end TestModel;
+        end Test;"""
+        err = try
+            BaseModelica.parse_with_antlr(invalid_modelica)
+            nothing
+        catch e
+            e
+        end
+        @test err isa BaseModelica.BaseModelicaParseError
+        @test occursin("syntax error", err.msg)
+        @test occursin("line 6, column 18", err.msg)
+        @test occursin("Error context:", err.msg)
+        @test occursin("→", err.msg)
+    end
+
+    @testset "Lexer error throws" begin
+        invalid_token = """//! base 0.1.0
+        package Test
+          model TestModel
+            Real x;
+          equation
+            der(x) = -x # 2;
+          end TestModel;
+        end Test;"""
+        @test_throws BaseModelica.BaseModelicaParseError BaseModelica.parse_with_antlr(invalid_token)
+    end
+
+    @testset "Unicode before a lexer error ($n)" for n in (40, 41)
+        source = """//! base 0.1.0
+        package P
+        model M
+        Real x;
+        // $(repeat("α", n))
+        equation
+        der(x) = #1;
+        end M;
+        end P;"""
+        err = try
+            BaseModelica.parse_with_antlr(source)
+        catch e
+            e
+        end
+        @test err isa BaseModelica.BaseModelicaParseError
+        if err isa BaseModelica.BaseModelicaParseError
+            @test occursin("line 7, column 10", err.msg)
+            @test occursin("→ der(x) = #1;\n           ^", err.msg)
+        end
+    end
+
+    @testset "Trailing source is diagnosed" begin
+        source = "//! base 0.1.0\npackage P model M end M; end P;\n"
+        for suffix in ("Real junk;", "`", "Real junk; `")
+            err = try
+                BaseModelica.parse_with_antlr(source * suffix)
+            catch e
+                e
+            end
+            @test err isa BaseModelica.BaseModelicaParseError
+            if endswith(suffix, "`") && err isa BaseModelica.BaseModelicaParseError
+                @test occursin("token recognition error", err.msg)
+            end
+        end
+    end
+
+    @testset "File errors include the filename" begin
+        temp_file = tempname() * ".bmo"
+        try
+            write(
+                temp_file, """//! base 0.1.0
+                package Test
+                  model TestModel
+                    Real x
+                  equation
+                    der(x) = -x;
+                  end TestModel;
+                end Test;"""
+            )
+            err = try
+                parse_basemodelica(temp_file; parser = :antlr)
+                nothing
+            catch e
+                e
+            end
+            @test err isa BaseModelica.BaseModelicaParseError
+            @test occursin("Error in file:", err.msg)
+            @test occursin(temp_file, err.msg)
+        finally
+            rm(temp_file, force = true)
+        end
+    end
+
+    @testset "Valid code does not throw" begin
+        valid_modelica = """//! base 0.1.0
+        package Test
+          model TestModel
+            Real x;
+          equation
+            der(x) = -x;
+          end TestModel;
+        end Test;"""
+        @test BaseModelica.antlr_tree_to_ast(BaseModelica.parse_with_antlr(valid_modelica)) isa
+            BaseModelica.BaseModelicaPackage
+    end
+end
