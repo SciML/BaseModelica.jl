@@ -813,22 +813,16 @@ function visit_whenEquation(visitor::ASTBuilderVisitor, ctx::Py)
     whens = []
     thens = []
 
-    # Get all condition expressions
-    expr_ctxs = ctx.expression()
-    for expr_ctx in expr_ctxs
-        push!(whens, visit_expression(visitor, expr_ctx))
-    end
-
-    # All body equations go into a single branch (elsewhen not yet supported)
-    eq_ctxs = ctx.equation()
-    branch_equations = []
-    for eq_ctx in eq_ctxs
-        eq = visit_equation(visitor, eq_ctx)
-        if !isnothing(eq)
-            push!(branch_equations, eq)
+    # Each direct expression child starts a branch, followed by its equation children.
+    for child in ctx.getChildren()
+        if pyhasattr(child, "expressionNoDecoration")
+            push!(whens, visit_expression(visitor, child))
+            push!(thens, [])
+        elseif pyhasattr(child, "simpleExpression")
+            eq = visit_equation(visitor, child)
+            isnothing(eq) || push!(thens[end], eq)
         end
     end
-    push!(thens, branch_equations)
 
     return BaseModelicaWhenEquation(whens, thens)
 end

@@ -9,6 +9,7 @@ end
 run_tests(;
     core = function ()
         @safetestset "Julia Parser Tests" include("test_julia_parser.jl")
+        @safetestset "ANTLR parsed representation" include("test_antlr_ast.jl")
         @safetestset "ANTLR Parser Tests" include("test_antlr_parser.jl")
         @safetestset "Error Message Tests" include("test_error_messages.jl")
         @safetestset "Precompile Workload Tests" include("test_precompile_workload.jl")
