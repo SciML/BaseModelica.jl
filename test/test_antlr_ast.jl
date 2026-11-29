@@ -48,7 +48,7 @@ using Test
         @test [
             reference_name(only(only(sub.clock_args).modification.expr))
                 for sub in partition.sub_partitions
-        ] == [clock.name for clock in partition.clock_clauses]
+        ] == ["fast", "slow"]
     end
 
     @testset "When assignment targets" begin

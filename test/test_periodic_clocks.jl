@@ -57,6 +57,18 @@ end
         @test [sol(t; idxs = sys.y) for t in times] ≈ values
     end
 
+    @testset "Clocked Real power $expr" for (expr, value) in [("2^(-1)", 0.5), ("2^63", 9_223_372_036_854_775_808.0)]
+        sys, sol = clock_solution(replace(fixture, rhs => expr))
+        @test sol(0.05; idxs = sys.y) == value
+    end
+
+    @testset "Clocked reference and argument syntax" begin
+        @test_throws "array subscript" import_clock_model(replace(fixture, "clock = 'c'" => "clock = 'c'[1]"))
+        for args in ["function F(), 'y'", "'y', function F()"]
+            @test_throws "partial function" import_clock_model(replace(fixture, "previous('y')" => "previous($args)"))
+        end
+    end
+
     @testset "Named sample at two rates" begin
         source = """
         //! base 0.1.0

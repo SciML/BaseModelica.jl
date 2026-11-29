@@ -43,7 +43,8 @@ continuous state with an explicit `der(x) = ...` equation. A clock
 declared as `Clock(dt)` or `Clock(counter, resolution)` ticks at the simulation start and
 then at that constant interval. The first `previous(y)` reads the declared start value
 (default zero). Continuous equations can read a clocked output with `hold(y)`.
-An ordinary `when sample(start, interval)` uses the declared time grid after initialization.
+An ordinary `when sample(start, interval)` fires once after initialization if the simulation
+starts on the declared grid, and then at each subsequent grid point.
 Its start and interval can depend on model parameters.
 
 ## Returns

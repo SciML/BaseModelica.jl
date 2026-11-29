@@ -87,28 +87,56 @@ function clocked_rhs(expr, name, targets, clocks, samples)
     return result
 end
 
+# Recover simple periods such as 1/10 when they round back to the supplied
+# time. Otherwise use the exact floating-point value.
+function grid_rational(x)
+    q = rationalize(BigInt, x)
+    return oftype(x, q) == x ? q : Rational{BigInt}(x)
+end
+
+function sample_grid(now, start, interval)
+    origin = oftype(now, start)
+    step = oftype(now, interval)
+    isfinite(origin) || throw(ArgumentError("Expected a finite sample start time"))
+    isfinite(step) && step > 0 || throw(ArgumentError("Expected a positive finite sampling interval"))
+    now < origin && return (false, origin)
+
+    # Compute from the origin even if more than typemax(Int) ticks precede now.
+    # Compare at the solver's time precision, including for decimal endpoints.
+    first_tick = grid_rational(origin)
+    period = grid_rational(step)
+    index = round(BigInt, (Rational{BigInt}(now) - first_tick) / period)
+    nearest = first_tick + index * period
+    tick = oftype(now, nearest)
+    following = tick > now ? tick : oftype(now, nearest + period)
+    following > now || throw(ArgumentError("Sampling interval is below the time resolution at $now"))
+    return (tick == now, following)
+end
+
+sample_on_grid(now, start, interval) = first(sample_grid(now, start, interval))
+Symbolics.@register_symbolic sample_on_grid(now, start, interval)::Bool
+
+function initial_when_affect(condition, affects)
+    return Equation[eq.lhs ~ ifelse(condition, eq.rhs, ModelingToolkit.Pre(eq.lhs)) for eq in affects]
+end
+
 # Schedule one absolute tick at a time. A numeric MTK periodic callback measures its
 # phase from the problem start, which can differ from the start declared in sample().
-function periodic_callbacks(start, interval, affects, discretes, parameters; initialize = nothing)
+function periodic_callbacks(start, interval, affects, discretes, parameters)
     name = gensym(:next_tick)
     next_tick = ModelingToolkitBase.setdefault(only(@discretes($name(t))), 0.0)
     push!(parameters, next_tick)
     condition = t == next_tick
+    initialize = isnothing(start) ? affects : initial_when_affect(sample_on_grid(t, start, interval), affects)
     update = ModelingToolkitBase.SymbolicDiscreteCallback(
         condition, affects; initialize, discrete_parameters = discretes, iv = t
     )
     function schedule(_, times, _, integrator)
         t0, stop = integrator.sol.prob.tspan
         t0 <= stop || throw(ArgumentError("Periodic sampling requires forward integration"))
-        origin = isnothing(start) ? t0 : oftype(t0, times.start)
-        isfinite(origin) || throw(ArgumentError("Expected a finite sample start time"))
-        step = oftype(t0, times.interval)
-        isfinite(step) && step > 0 || throw(ArgumentError("Expected a positive finite sampling interval"))
-        ticks = origin:step:stop
-        index = searchsortedlast(ticks, integrator.t) + 1
-        index > length(ticks) && return (; next_tick = Inf)
-        tick = ticks[index]
-        add_tstop!(integrator, tick)
+        origin = isnothing(start) ? t0 : times.start
+        _, tick = sample_grid(integrator.t, origin, times.interval)
+        tick <= stop && add_tstop!(integrator, tick)
         return (; next_tick = tick)
     end
     advance = ModelingToolkitBase.ImperativeAffect(
@@ -136,7 +164,7 @@ function clock_callbacks(clocks, targets, equations, parameters)
         end
         isempty(affects) && continue
         append!(
-            callbacks, periodic_callbacks(nothing, clock.dt, affects, [eq.lhs for eq in affects], parameters; initialize = affects)
+            callbacks, periodic_callbacks(nothing, clock.dt, affects, [eq.lhs for eq in affects], parameters)
         )
     end
 

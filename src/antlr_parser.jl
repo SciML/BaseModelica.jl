@@ -165,10 +165,10 @@ end
 Visitor implementation that traverses ANTLR parse tree and constructs BaseModelica AST nodes.
 This struct holds any state needed during tree traversal.
 """
-struct ASTBuilderVisitor
-    clocked::Bool
+Base.@kwdef struct ASTBuilderVisitor
+    clocked::Bool = false
+    integer_literals::Bool = false
 end
-ASTBuilderVisitor() = ASTBuilderVisitor(false)
 
 # Helper function to get text from a terminal node or context
 function get_text(ctx::Py)
@@ -405,22 +405,23 @@ end
 function visit_clockClause(visitor::ASTBuilderVisitor, ctx::Py)
     # clockClause: decoration? 'Clock' IDENT '=' expression comment
     name = get_text(ctx.IDENT())
-    expr = visit_expression(ASTBuilderVisitor(true), ctx.expression())
+    expr = visit_expression(ASTBuilderVisitor(; clocked = true), ctx.expression())
     return BaseModelicaClockClause(name, expr)
 end
 
 function visit_subPartition(visitor::ASTBuilderVisitor, ctx::Py)
     # subPartition: 'subpartition' '(' argumentList ')' stringComment (annotationComment ';')?
     #               ('equation' (equation ';')* | 'algorithm' (statement ';')*)*
+    clocked_visitor = ASTBuilderVisitor(; clocked = true)
     clock_args = []
     if !is_null(ctx.argumentList())
-        clock_args = visit_argumentList(visitor, ctx.argumentList())
+        clock_args = visit_argumentList(clocked_visitor, ctx.argumentList())
     end
 
     iszero(pylen(ctx.statement())) ||
         throw(ArgumentError("Unsupported clocked algorithm in subpartition"))
     equations = map(collect(ctx.equation())) do eq_ctx
-        eq = visit_equation(ASTBuilderVisitor(true), eq_ctx)
+        eq = visit_equation(clocked_visitor, eq_ctx)
         isnothing(eq) && throw(ArgumentError("Unsupported clocked equation: $(get_text(eq_ctx))"))
         eq
     end
@@ -1090,7 +1091,7 @@ function visit_primary(visitor::ASTBuilderVisitor, ctx::Py)
 
     if !is_null(ctx.UNSIGNED_NUMBER())
         num_text = get_text(ctx.UNSIGNED_NUMBER())
-        if visitor.clocked && all(isdigit, num_text)
+        if visitor.integer_literals && all(isdigit, num_text)
             return BaseModelicaNumber(parse(Int, num_text))
         end
         return BaseModelicaNumber(parse(Float64, num_text))
@@ -1113,7 +1114,14 @@ function visit_primary(visitor::ASTBuilderVisitor, ctx::Py)
         matched = findfirst(kw -> startswith(full_text, kw), keyword_funcs)
         if !isnothing(matched)
             func_name = BaseModelicaIdentifier(keyword_funcs[matched])
-            args = visit_functionCallArgs(visitor, ctx.functionCallArgs())
+            arg_visitor = visitor
+            if visitor.clocked && func_name.name == "Clock"
+                arguments = ctx.functionCallArgs().functionArguments()
+                if !is_null(arguments) && !is_null(arguments.functionArgumentsNonFirst())
+                    arg_visitor = ASTBuilderVisitor(; clocked = true, integer_literals = true)
+                end
+            end
+            args = visit_functionCallArgs(arg_visitor, ctx.functionCallArgs())
             return BaseModelicaFunctionCall(func_name, args)
         end
     elseif !is_null(ctx.componentReference())
@@ -1173,7 +1181,9 @@ function visit_functionArguments(visitor::ASTBuilderVisitor, ctx::Py)
     #   | functionPartialApplication (',' functionArgumentsNonFirst)?
     #   | namedArguments
 
-    if visitor.clocked && (!is_null(ctx.namedArguments()) || !is_null(ctx.forIndex()) || !is_null(ctx.functionPartialApplication()))
+    visitor.clocked && !is_null(ctx.functionPartialApplication()) &&
+        throw(ArgumentError("Unsupported partial function application in clocked expression"))
+    if visitor.clocked && (!is_null(ctx.namedArguments()) || !is_null(ctx.forIndex()))
         throw(ArgumentError("Expected positional arguments in clocked expression"))
     end
     args = []
@@ -1201,6 +1211,8 @@ function collect_functionArgumentsNonFirst!(visitor::ASTBuilderVisitor, ctx::Py,
     func_arg_ctx = ctx.functionArgument()
     if !is_null(func_arg_ctx)
         # functionArgument: functionPartialApplication | expression
+        visitor.clocked && !is_null(func_arg_ctx.functionPartialApplication()) &&
+            throw(ArgumentError("Unsupported partial function application in clocked expression"))
         expr_ctx = func_arg_ctx.expression()
         if !is_null(expr_ctx)
             push!(args, visit_expression(visitor, expr_ctx))

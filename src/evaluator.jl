@@ -349,6 +349,7 @@ function eval_AST(when_eq::BaseModelicaWhenEquation, when_parameters)
     callbacks = []
     dispatchers = ModelingToolkitBase.SymbolicDiscreteCallback[]
     branches = zip(when_eq.whens, when_eq.thens)
+    has_sample = any(c -> !isnothing(get_sample_args(c)), when_eq.whens)
     inactive = length(branches) + 1
     priority = nothing
     if length(branches) > 1
@@ -377,9 +378,10 @@ function eval_AST(when_eq::BaseModelicaWhenEquation, when_parameters)
             # The dispatchers run after continuous callbacks and this chain's timers.
             push!(affects, priority ~ inactive)
             push!(discrete_params_for_cb, priority)
+            initialize = has_sample ? initial_when_affect(ModelingToolkit.Pre(priority) == index, affects) : nothing
             push!(
                 dispatchers, ModelingToolkitBase.SymbolicDiscreteCallback(
-                    priority == index, affects; discrete_parameters = discrete_params_for_cb
+                    priority == index, affects; initialize, discrete_parameters = discrete_params_for_cb
                 )
             )
             affects = Equation[priority ~ min(ModelingToolkit.Pre(priority), index)]

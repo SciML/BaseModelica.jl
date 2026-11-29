@@ -3,7 +3,7 @@ using OrdinaryDiffEq: ODEProblem, Tsit5, solve
 using Test
 
 @testset "When event priority" begin
-    function integrate_when(when_body; t0 = 0.0, declarations = "", parameters = [])
+    function integrate_when(when_body; t0 = 0.0, tf = 0.75, declarations = "", parameters = [])
         source = """
         //! base 0.1.0
         package 'WhenEvents'
@@ -23,9 +23,9 @@ using Test
             sys = parse_basemodelica(path; parser = :antlr)
             u0 = [sys.x => 0.0, sys.y => 0.0]
             append!(u0, [getproperty(sys, name) => value for (name, value) in parameters])
-            prob = ODEProblem(sys, u0, (t0, 0.75))
+            prob = ODEProblem(sys, u0, (t0, tf))
             sol = solve(prob, Tsit5(); abstol = 1.0e-10, reltol = 1.0e-10)
-            sol(0.75; idxs = sys.x)
+            sol(tf; idxs = sys.x)
         end
     end
 
@@ -66,7 +66,25 @@ using Test
               'y' = 2.0;
             end when;
             """
-        ) ≈ 0.25
+        ) ≈ 0.75
+    end
+
+    @testset "Initial periodic tick" begin
+        counter = "when sample(0.0, 0.5) then 'y' = pre('y') + 1; end when;"
+        @test integrate_when(counter) ≈ 1.0
+        @test integrate_when(counter; t0 = 0.5, tf = 1.25) ≈ 1.0
+        @test integrate_when(counter; t0 = 0.25) ≈ 0.25
+        @test integrate_when(counter; t0 = nextfloat(0.5)) == 0.0
+        @test integrate_when("when sample(-1e20, 1.0) then 'y' = pre('y') + 1; end when;"; tf = 2.0) ≈ 3.0
+        @test integrate_when(
+            """
+            when sample(0.5, 0.5) then
+              'y' = pre('y') + 1;
+            elsewhen sample(0.0, 0.5) then
+              'y' = pre('y') + 2;
+            end when;
+            """
+        ) ≈ 1.75
     end
 
     @testset "Periodic event offset" begin
