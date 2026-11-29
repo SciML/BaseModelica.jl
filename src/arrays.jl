@@ -654,11 +654,19 @@ function array_fallback_context(equations, parameter_equations)
         names, subs = reference_parts(eq.component_reference)
         isnothing(subs) || push!(element_overrides, Symbol(join(names, ".")))
     end
+    indexed_initial_targets = Set{Symbol}()
     event_updated = Set{Symbol}()
     conditional_targets = Set{Symbol}()
     function scan(node; in_if = false, in_when = false)
         node = inner_equation(node)
-        if node isa BaseModelicaWhenEquation
+        if node isa BaseModelicaAlgorithmSection && node.initial
+            for st in node.statements
+                st isa BaseModelicaAssignment || continue
+                names, subs = reference_parts(st.target)
+                isnothing(subs) || push!(indexed_initial_targets, Symbol(join(names, ".")))
+            end
+            return
+        elseif node isa BaseModelicaWhenEquation
             foreach(body -> scan(body; in_if, in_when = true), node.thens)
             return
         elseif node isa BaseModelicaIfEquation
@@ -682,7 +690,7 @@ function array_fallback_context(equations, parameter_equations)
         return
     end
     scan(equations)
-    return (; event_updated, element_overrides, conditional_targets)
+    return (; event_updated, element_overrides, conditional_targets, indexed_initial_targets)
 end
 
 # Fallbacks are local to a declaration. The MTK event adapter accepts array discretes;
@@ -700,6 +708,7 @@ function array_fallback_reason(comp, subscripts, scope, fallback, backend)
     event_updated && !(backend isa MTKEventsBackend) && return "scalar discrete backend interface"
     name in fallback.element_overrides &&
         return "element guess/parameter override (MTK array metadata limitation)"
+    name in fallback.indexed_initial_targets && return "indexed initial algorithm assignment uses scalar targets"
     name in fallback.conditional_targets && return "if-equation target requires scalar branch matching"
     # MTK accepts array starts and guesses, but fixed is a declaration-wide decision.
     fixed = try

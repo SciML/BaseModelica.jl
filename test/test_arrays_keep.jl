@@ -51,6 +51,22 @@ end
         [1, 2, 3] .* exp(-2) rtol = 1.0e-8
 end
 
+@testset "Indexed initial algorithm assignments ($parser, $arrays)" for parser in (:julia, :antlr), arrays in (:scalarize, :keep)
+    path = keep_file(
+        """
+            Real x[2];
+        initial algorithm
+            x[1] := 1;
+            x[2] := 2;
+        equation
+            der(x) = ones(2);
+        """
+    )
+    sys, sol = keep_solve(path; parser, arrays)
+    x = hasproperty(sys, :x) ? sys.x : [getproperty(sys, Symbol("x[$i]")) for i in 1:2]
+    @test sol(0.0; idxs = x) == [1, 2]
+end
+
 @testset "Per-variable fallback ($parser)" for parser in (:julia, :antlr)
     path = keep_file(
         """
