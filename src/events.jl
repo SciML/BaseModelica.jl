@@ -734,7 +734,9 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
                 current[i] = select.direction * select.root_directions[i] > 0
                 # A rising root is an edge even if no accepted solver step observed
                 # the false interval (e.g. consecutive bouncing-ball impacts).
-                active[i] |= current[i]
+                # A negative active slot records a body completed before a
+                # reinit copy. A late report of the same rising edge is a no-op.
+                active[i] |= current[i] && !(old[n + i] < 0 && previous[i])
             elseif first_root
                 # A root still on its old side can be reported by the solver later.
                 # Do not pre-fire it merely because its crossing value is tiny.
@@ -800,7 +802,9 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
         end
     end
     old[1:n] = Float64.(current)
-    old[(n + 1):(2n)] = Float64.(active)
+    for i in 1:n
+        old[n + i] = active[i] ? 1.0 : min(old[n + i], 0.0)
+    end
     active == selected_before || (old[2n + 4] = 1.0)
     return NamedTuple{keys(modified)}(Tuple(old))
 end
@@ -852,7 +856,9 @@ function (advance::AdvanceWhenPre)(modified, observed, ctx, integ)
         # unless the copy actually starts another iteration.
         observed.changed || return NamedTuple{keys(modified)}(Tuple(old))
     end
-    old[(n + 1):(2n)] .= 0.0
+    for i in 1:n
+        old[n + i] = advance.after_reinit ? -abs(old[n + i]) : min(old[n + i], 0.0)
+    end
     for i in advance.indices
         old[2n + 4 + i] = observed[Symbol(:snapshot, i)]
     end
