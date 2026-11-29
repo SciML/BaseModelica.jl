@@ -105,6 +105,25 @@ include("event_step_helpers.jl")
             @test sol(0.9; idxs = sys.x) ≈ 0.4 atol = 1.0e-9
         end
 
+        @testset "Clause enabled by a reinit reads the copied state" begin
+            sys, sol = step_solution(
+                """
+                    Real 'x'(start = 0.0, fixed = true);
+                    discrete Real 'sameStep'(start = 0.0);
+                    discrete Real 'flag'(start = 0.0);
+                    discrete Real 'afterReset'(start = 0.0);
+                  equation
+                    der('x') = 1.0;
+                    when time > 0.5 then reinit('x', 2.0); 'flag' = 1.0; end when;
+                    when 'flag' > 0.5 then 'sameStep' = 'x'; end when;
+                    when 'x' > 1.0 then 'afterReset' = 'x'; end when;
+                """, parser; stop = 0.9
+            )
+            @test sol(0.4; idxs = sys.afterReset) == 0.0
+            @test sol(0.9; idxs = sys.sameStep) ≈ 0.5 atol = 1.0e-9
+            @test sol(0.9; idxs = sys.afterReset) == 2.0
+        end
+
         @testset "C3: bouncing ball records incoming speed" begin
             sys, sol = step_solution(
                 """

@@ -466,8 +466,9 @@ compile_system(::AbstractDiscreteBackend, sys) = mtkcompile(sys)
 
 The built-in discrete backend, registered as `:mtk` (the default). Discrete variables are
 `@discretes`. Continuous roots, Boolean transitions during event iteration, and periodic
-sample clocks select rising edges together, respecting `elsewhen` priority. Assignments
-and `reinit` become one symbolic affect solve. States read their event-iteration
+sample clocks select rising edges together, respecting `elsewhen` priority. Discrete
+assignments and `reinit` expressions share the event-step solve. Once assignment-enabled
+clauses settle, the staged reinit values are copied to states. States read their event-iteration
 values (`Pre`), and explicit `pre(v)` reads the previous iteration's value. Plain reads
 of derivatives and non-state unknowns connected to discrete values or event-generating
 relations/functions are conservatively rejected. The event-free `sign` function is also
@@ -832,14 +833,25 @@ function condition_pre_arguments!(found, expr)
     return found
 end
 
+# Negative values of the body-ready flag mark the two phases after its solve.
+const WHEN_COPY_REINITS = -1.0
+const WHEN_AFTER_REINIT = -2.0
+
 struct AdvanceWhenPre
     nblocks::Int
     indices::Vector{Int}
+    after_reinit::Bool
 end
 
 function (advance::AdvanceWhenPre)(modified, observed, ctx, integ)
     old = collect(values(modified))
     n = advance.nblocks
+    if advance.after_reinit
+        old[2n + 4] = 0.0
+        # Keep event-entry values for a late coincident priority replacement
+        # unless the copy actually starts another iteration.
+        observed.changed || return NamedTuple{keys(modified)}(Tuple(old))
+    end
     old[(n + 1):(2n)] .= 0.0
     for i in advance.indices
         old[2n + 4 + i] = observed[Symbol(:snapshot, i)]
@@ -1250,24 +1262,46 @@ function lower_discrete(::MTKEventsBackend, model::DiscreteModel)
             )
         end
     end
+    # Solve the reinit RHSs alongside plain discrete assignments. Keep their
+    # results in parameters while assignment-enabled bodies join the same solve.
+    staged = [only(@discretes($(gensym(:when_reinit))(t))) for _ in reinits]
+    append!(lowered.parameters, staged)
+    append!(lowered.initial_conditions, [p => 0.0 for p in staged])
     combined = WhenBlock(
         0, 0, nothing, nothing, nothing,
-        Pair{Any, Any}[k => v for (k, v) in assignments],
-        Pair{Any, Any}[k => v for (k, v) in reinits]
+        vcat(collect(assignments), [p => rhs for (p, rhs) in zip(staged, values(reinits))]),
+        Pair{Any, Any}[]
     )
     affects, discretes = mtk_affect(combined, model)
-    push!(affects, ready ~ 0.0)
+    push!(affects, ready ~ (isempty(reinits) ? 0.0 : WHEN_COPY_REINITS))
     append!(affects, [flag ~ 0.0 for flag in execute])
     append!(discretes, [ready; execute])
     pending = ready > 0.5
     affect = array_mtk_affect(affects, discretes)
+    if !isempty(reinits)
+        copy_block = WhenBlock(
+            0, 0, nothing, nothing, nothing, Pair{Any, Any}[],
+            [state => ModelingToolkit.Pre(p) for (state, p) in zip(keys(reinits), staged)]
+        )
+        copies, copy_discretes = mtk_affect(copy_block, model)
+        push!(copies, ready ~ WHEN_AFTER_REINIT)
+        push!(copy_discretes, ready)
+        # Selection follows relation-Boolean updates. By this point a newly
+        # selected assignment has already set ready and postponed the copy.
+        push!(
+            lowered.event_iteration, ModelingToolkitBase.SymbolicDiscreteCallback(
+                Symbolics.unwrap(ready == WHEN_COPY_REINITS), array_mtk_affect(copies, copy_discretes);
+                discrete_parameters = copy_discretes, reinitializealg = EVENT_REINITIALIZATION
+            )
+        )
+    end
     push!(
         lowered.event_iteration, ModelingToolkitBase.SymbolicDiscreteCallback(
             Symbolics.unwrap(pending), affect; discrete_parameters = discretes,
             initialize = affect, reinitializealg = EVENT_REINITIALIZATION
         )
     )
-    if !isempty(condition_reads)
+    if !isempty(condition_reads) || !isempty(reinits)
         # Advance the whole solution between event-iteration steps, including
         # states/unknowns read only by bodies. In particular, a step-2 body must
         # see the state copied by a step-1 reinit (§8.3.6), independently of
@@ -1281,17 +1315,32 @@ function lower_discrete(::MTKEventsBackend, model::DiscreteModel)
         advance_observed = NamedTuple{Tuple(Symbol(:snapshot, i) for i in indices)}(
             Tuple(snapshot_sources[indices])
         )
-        advance = ModelingToolkitBase.ImperativeAffect(
-            AdvanceWhenPre(n, indices); modified, observed = advance_observed
-        )
-        # event_iteration_callbacks additionally gates this on all other callbacks
-        # being inactive, including the equation-defined Boolean updates.
-        push!(
-            lowered.event_iteration, ModelingToolkitBase.SymbolicDiscreteCallback(
-                Symbolics.unwrap(at_event & changed_pre), advance;
-                reinitializealg = EVENT_REINITIALIZATION
+        if !isempty(reinits)
+            # Run after relation Booleans settle on the copied state and before
+            # selection. A clause enabled by the reset reads this new solution.
+            advance = ModelingToolkitBase.ImperativeAffect(
+                AdvanceWhenPre(n, indices, true); modified,
+                observed = merge(advance_observed, (; changed = mismatch | changed_pre))
             )
-        )
+            pushfirst!(
+                lowered.event_iteration, ModelingToolkitBase.SymbolicDiscreteCallback(
+                    Symbolics.unwrap(ready == WHEN_AFTER_REINIT), advance;
+                    reinitializealg = EVENT_REINITIALIZATION
+                )
+            )
+        end
+        if !isempty(condition_reads)
+            advance = ModelingToolkitBase.ImperativeAffect(
+                AdvanceWhenPre(n, indices, false); modified, observed = advance_observed
+            )
+            # Explicit pre advancement waits until all other callbacks are idle.
+            push!(
+                lowered.event_iteration, ModelingToolkitBase.SymbolicDiscreteCallback(
+                    Symbolics.unwrap(at_event & changed_pre), advance;
+                    reinitializealg = EVENT_REINITIALIZATION
+                )
+            )
+        end
     end
     return lowered
 end
@@ -1304,9 +1353,9 @@ Affect equations for `block`. Returns `(affects, discrete_parameters)`.
 State values are fixed within an event-iteration step; `reinit` values are copied at
 its end. This affect freezes all non-discrete unknown reads as well, which is valid
 only when their equations cannot change with the step's discrete-time solution.
-`validate_when_body_reads` rejects the other cases until algebraic solves and reinit
-copies are separated. Every state not reinitialized is held with `x ~ Pre(x)` so MTK
-does not treat it as a free unknown of the affect system.
+`validate_when_body_reads` rejects reads that would need the updated algebraic solution.
+Every state not reinitialized is held with `x ~ Pre(x)` so MTK does not treat it as
+a free unknown of the affect system.
 """
 function mtk_affect(block::WhenBlock, model::DiscreteModel)
     pre_values = Dict{Any, Any}()
@@ -1434,7 +1483,8 @@ function event_iteration_callbacks(booleans, lowered)
     pending = Num(false)
     advances = Int[]
     for (i, cb) in enumerate(callbacks)
-        if cb.affect isa ModelingToolkitBase.ImperativeAffect && cb.affect.f isa AdvanceWhenPre
+        if cb.affect isa ModelingToolkitBase.ImperativeAffect &&
+                cb.affect.f isa AdvanceWhenPre && !cb.affect.f.after_reinit
             push!(advances, i)
             continue
         end
