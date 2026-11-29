@@ -780,9 +780,11 @@ end
 Helper function to format error context showing the problematic lines
 """
 function format_error_context(source::String, position::Int; context_lines = 2)
-    lines = split(source, '\n')
     line_num, col_num = get_position_info(source, position)
+    return format_error_context(split(source, '\n'), line_num, col_num; context_lines)
+end
 
+function format_error_context(lines, line_num, col_num; context_lines = 2)
     start_line = max(1, line_num - context_lines)
     end_line = min(length(lines), line_num + context_lines)
 

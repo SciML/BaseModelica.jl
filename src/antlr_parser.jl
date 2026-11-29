@@ -193,15 +193,13 @@ end
 function format_antlr_errors(source::String, errors)
     lines = split(source, '\n')
     line, column, _ = first(errors)
-    # ANTLR columns are 0-based; convert (line, column) to a character offset for context.
-    position = sum(length.(lines[1:(line - 1)]) .+ 1; init = 0) + column
     listing = join(("  line $l, column $(c + 1): $m" for (l, c, m) in errors), '\n')
     return """
     Failed to parse BaseModelica: $(length(errors)) syntax error(s)
     $listing
 
     Error context:
-    $(format_error_context(source, position))
+    $(format_error_context(lines, line, column + 1))
     """
 end
 

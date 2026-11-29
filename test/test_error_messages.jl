@@ -195,6 +195,28 @@ end
         @test_throws BaseModelica.BaseModelicaParseError BaseModelica.parse_with_antlr(invalid_token)
     end
 
+    @testset "Unicode before a lexer error ($n)" for n in (40, 41)
+        source = """//! base 0.1.0
+        package P
+        model M
+        Real x;
+        // $(repeat("α", n))
+        equation
+        der(x) = #1;
+        end M;
+        end P;"""
+        err = try
+            BaseModelica.parse_with_antlr(source)
+        catch e
+            e
+        end
+        @test err isa BaseModelica.BaseModelicaParseError
+        if err isa BaseModelica.BaseModelicaParseError
+            @test occursin("line 7, column 10", err.msg)
+            @test occursin("→ der(x) = #1;\n           ^", err.msg)
+        end
+    end
+
     @testset "File errors include the filename" begin
         temp_file = tempname() * ".bmo"
         try
