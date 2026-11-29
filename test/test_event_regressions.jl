@@ -17,6 +17,21 @@ function regression_model(body)
     return path
 end
 
+@testset "Equation Boolean has a Boolean solution value ($parser)" for parser in (:julia, :antlr)
+    path = regression_model(
+        """
+            Real 'x'(start = 0.0, fixed = true);
+            Boolean 'active' = time > 0.5;
+          equation
+            der('x') = 1.0;
+        """
+    )
+    sys = parse_basemodelica(path; parser)
+    sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
+    @test sol(0.4; idxs = sys.active) === false
+    @test sol(0.6; idxs = sys.active) === true
+end
+
 @testset "Sample clock precision ($parser)" for parser in (:julia, :antlr)
     path = regression_model(
         """

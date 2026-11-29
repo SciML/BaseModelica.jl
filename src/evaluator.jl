@@ -741,6 +741,7 @@ function eval_AST(
     declared_names = unique!([Symbol(comp.component_list[1].declaration.ident[1].name) for comp in components])
 
     vars = Any[]
+    boolean_observed = Equation[]
     declaration_eqs = []
     # Collects stateSelect values keyed by variable name, populated in Pass 2.
     # Keyed by name (Symbol) rather than the symbol itself so the final state_priorities
@@ -796,11 +797,12 @@ function eval_AST(
             elseif comp.type_specifier.type == "Boolean"
                 # Booleans defined by an equation (e.g. `off = s < 0`) hold their value
                 # between events: a 0/1 discrete parameter, see relation_booleans.jl.
-                # Equations see `off > 0.5`.
+                # Expose the held value as a Bool under the declared name.
                 push!(bool_comparison_names, name)
-                disc_sym = only(@discretes($name(t)::Real))
+                disc_sym = only(@discretes($(gensym(name))(t)::Real))
                 relation_boolean_syms[name] = disc_sym
                 variable_map[name] = relation_boolean_value(disc_sym)
+                push!(boolean_observed, only(@variables($name(t)::Bool)) ~ variable_map[name])
             else
                 variable_map[name] = only(@variables($name(t)))
                 push!(vars, variable_map[name])
@@ -1128,7 +1130,7 @@ function eval_AST(
     append!(event_callbacks, initial_assertion_events(initial_assertions, class_specifier.name))
 
     @named sys = System(
-        real_eqs, t, vars, all_pars;
+        real_eqs, t, vars, all_pars; observed = boolean_observed,
         continuous_events = array_callbacks(vcat(lowered.continuous_events, booleans.continuous_events)),
         discrete_events = array_callbacks(event_callbacks),
         initialization_eqs = vcat(

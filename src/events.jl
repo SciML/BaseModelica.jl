@@ -1051,8 +1051,9 @@ function validate_relation_boolean_body_reads(model::DiscreteModel, definitions)
     end
     for sym in body_reads
         any(isequal(sym), affected) || continue
+        name = only(name for (name, var) in relation_boolean_syms if isequal(sym, var))
         unsupported(
-            "plain read of relation Boolean `$(symbol_name(sym))` in a when-body; " *
+            "plain read of relation Boolean `$name` in a when-body; " *
                 "its definition may change with discrete values, requiring a simultaneous " *
                 "Boolean event-step solve (not yet supported by :mtk)"
         )
