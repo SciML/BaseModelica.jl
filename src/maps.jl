@@ -9,7 +9,7 @@
 # Functions NOT YET SUPPORTED (need deeper ModelingToolkit integration):
 #   - delay(expr, delayTime[, delayMax])       — variable delay
 #   - spatialDistribution(...)                  — transport PDE approximation
-#   - pre(y), edge(b), change(v), reinit(x, e) — discrete event semantics
+#   - edge(b), change(v), reinit(x, e)          — discrete event semantics
 #   - initial(), terminal()                     — event phase booleans
 #   - sample(start, interval)                   — periodic event generation
 #   - String(...)                               — string conversion (not relevant for ODE)
@@ -62,6 +62,9 @@ function_map = Dict(
     :floor => x -> Base.floor(x...),
     :integer => x -> Base.floor(x...),
 
+    # ── Delay operator (Spec 3.7.2.1) ──────────────────────────────────────
+    :delay => x -> ModelingToolkit.EvalAt(t - x[2])(x[1]),
+
     # ── Special operators (Spec 3.7.4) ────────────────────────────────────────
     # semiLinear: smooth(0, if x >= 0 then k_pos*x else k_neg*x)
     :semiLinear => x -> ifelse(x[1] >= 0, x[2] * x[1], x[3] * x[1]),
@@ -70,6 +73,9 @@ function_map = Dict(
     :homotopy => x -> x[1],
 
     # ── Event-related functions (Spec 3.7.5) ──────────────────────────────────
+    # pre: value of discrete variable at the previous event instant
+    :pre => x -> ModelingToolkit.Pre(x...),
+
     # noEvent: suppress event generation — in symbolic context, pass through
     :noEvent => x -> x[1],
 
@@ -102,7 +108,6 @@ function_map = Dict(
     :terminate => x -> nothing,
 
     # -- Clocked Variables --
-    :pre => x -> ModelingToolkit.Pre(x...),
     :sample => x -> ModelingToolkit.Sample(x...),
     :hold => x -> ModelingToolkit.Hold(x...),
     :Clock => x -> ModelingToolkit.Clock(x...),
@@ -115,6 +120,18 @@ variable_map = Dict()
 parameter_val_map = Dict()
 
 initial_value_map = Dict()
+
+# names of variables that only appear in when-equation bodies (declared as discrete parameters)
+discrete_variable_names = Set{Symbol}()
+
+# names of parameters declared with fixed = false (to be solved during initialization)
+free_parameter_names = Set{Symbol}()
+
+# maps enum type name → (value_name → integer), e.g. "Modelica.Blocks.Types.Init" => Dict(:NoInit => 1, ...)
+enum_map = Dict{String, Dict{Symbol, Int}}()
+
+# threshold times extracted from if-equations with `time < constant` conditions
+tstops_collection = Set{Float64}()
 
 # holds named clocks for clocked partitions, populated during partition evaluation
 clock_map = Dict{Symbol, Any}()

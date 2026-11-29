@@ -1,6 +1,7 @@
 using Test
 using BaseModelica
 using ModelingToolkit
+using OrdinaryDiffEq
 
 BM = BaseModelica
 
@@ -304,6 +305,27 @@ BM = BaseModelica
         @test prob_override.tspan[2] == 2.0  # Still from annotation
     end
 
+    @testset "Boolean Variable in If Expression (IfBoolCondition)" begin
+        if_bool_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "IfBoolCondition.bmo"
+        )
+        if_bool_package = BM.parse_file_antlr(if_bool_path)
+        @test if_bool_package isa BM.BaseModelicaPackage
+
+        # Verify the Boolean variable was declared with ::Bool type
+        composition = if_bool_package.model.long_class_specifier.composition
+        bool_comp = first(
+            c for c in composition.components if
+                c.component_list[1].declaration.ident[1].name == "active"
+        )
+        @test bool_comp.type_specifier.type == "Boolean"
+
+        # The model is purely algebraic (no ODEs), so mtkcompile produces no unknowns
+        if_bool_system = BM.baseModelica_to_ModelingToolkit(if_bool_package)
+        @test if_bool_system isa System
+        @test isempty(ModelingToolkit.unknowns(if_bool_system))
+    end
+
     @testset "When Equations (WhenEquation)" begin
         when_path = joinpath(
             dirname(dirname(pathof(BM))), "test", "testfiles", "WhenEquation.bmo"
@@ -319,6 +341,109 @@ BM = BaseModelica
         when_system = BM.baseModelica_to_ModelingToolkit(when_package)
         @test when_system isa System
         @test parse_basemodelica(when_path, parser = :antlr) isa System
+    end
+
+    @testset "Unknown Parameter (fixed = false)" begin
+        unknown_param_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "UnknownParameter.bmo"
+        )
+        unknown_param_package = BM.parse_file_antlr(unknown_param_path)
+        @test unknown_param_package isa BM.BaseModelicaPackage
+
+        unknown_param_system = BM.baseModelica_to_ModelingToolkit(unknown_param_package)
+        @test unknown_param_system isa System
+
+        # Verify p is a parameter (fixed=false makes it a free parameter solved at init)
+        param_names = ModelingToolkit.getname.(ModelingToolkit.parameters(unknown_param_system))
+        @test :p in param_names
+
+        # Verify initialization equations were generated (from der(x)=0 and y=5 initial eqs)
+        init_eqs = ModelingToolkit.initialization_equations(unknown_param_system)
+        @test !isempty(init_eqs)
+
+        @test parse_basemodelica(unknown_param_path, parser = :antlr) isa System
+    end
+
+    @testset "Simple Triac Circuit (when-equation with discrete parameters)" begin
+        triac_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "SimpleTriacCircuit.bmo"
+        )
+        triac_package = BM.parse_file_antlr(triac_path)
+        @test triac_package isa BM.BaseModelicaPackage
+
+        # Verify the when-equation was parsed
+        composition = triac_package.model.long_class_specifier.composition
+        @test any(eq -> eq isa BM.BaseModelicaWhenEquation, composition.equations)
+
+        triac_system = BM.baseModelica_to_ModelingToolkit(triac_package)
+        @test triac_system isa System
+
+        # Verify the when-equation produces a continuous callback
+        @test !isempty(ModelingToolkit.continuous_events(triac_system))
+
+        @test parse_basemodelica(triac_path, parser = :antlr) isa System
+    end
+
+    @testset "Characteristic Ideal Diodes" begin
+        diode_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "CharacteristicIdealDiodes.bmo"
+        )
+        diode_package = BM.parse_file_antlr(diode_path)
+        @test diode_package isa BM.BaseModelicaPackage
+
+        diode_system = BM.baseModelica_to_ModelingToolkit(diode_package)
+        @test diode_system isa System
+
+        prob = ODEProblem(
+            diode_system, [], (0.0, 1.0);
+            missing_guess_value = ModelingToolkitBase.MissingGuessValue.Constant(0.0)
+        )
+        sol = solve(prob)
+        @test sol.retcode == ReturnCode.Success
+    end
+
+    @testset "Parameter String" begin
+        param_string_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "ParameterString.bmo"
+        )
+        param_string_package = BM.parse_file_antlr(param_string_path)
+        @test param_string_package isa BM.BaseModelicaPackage
+        param_string_system = BM.baseModelica_to_ModelingToolkit(param_string_package)
+        @test param_string_system isa System
+        @test parse_basemodelica(param_string_path, parser = :antlr) isa System
+    end
+
+    @testset "Boolean Expression" begin
+        bool_expr_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "BooleanExpression.bmo"
+        )
+        bool_expr_package = BM.parse_file_antlr(bool_expr_path)
+        @test bool_expr_package isa BM.BaseModelicaPackage
+        bool_expr_system = BM.baseModelica_to_ModelingToolkit(bool_expr_package)
+        @test bool_expr_system isa System
+        @test parse_basemodelica(bool_expr_path, parser = :antlr) isa System
+    end
+
+    @testset "When condition with bare Boolean variable (issue #111)" begin
+        broken_when_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "BrokenWhenCondition.bmo"
+        )
+        broken_when_package = BM.parse_file_antlr(broken_when_path)
+        @test broken_when_package isa BM.BaseModelicaPackage
+        broken_when_system = BM.baseModelica_to_ModelingToolkit(broken_when_package)
+        @test broken_when_system isa System
+        @test parse_basemodelica(broken_when_path, parser = :antlr) isa System
+    end
+
+    @testset "OpAmp Adder" begin
+        adder_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "OpAmpAdder.bmo"
+        )
+        adder_package = BM.parse_file_antlr(adder_path)
+        @test adder_package isa BM.BaseModelicaPackage
+        adder_system = BM.baseModelica_to_ModelingToolkit(adder_package)
+        @test adder_system isa System
+        @test parse_basemodelica(adder_path, parser = :antlr) isa System
     end
 
     @testset "Clocked Variables (RealSample)" begin

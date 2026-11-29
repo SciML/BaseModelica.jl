@@ -21,8 +21,6 @@ This function is exported mainly for pre-loading or troubleshooting.
 
 # Example
 ```julia
-using BaseModelica
-
 # Option 1: Lazy initialization (recommended)
 parse_file_antlr("model.bmo")  # Initializes automatically
 
@@ -181,7 +179,7 @@ end
 
 # Helper function to check if a context is nothing/null
 function is_null(ctx::Py)
-    return pyconvert(Bool, ctx == pybuiltins.None)
+    return pyconvert(Bool, ctx == Py(nothing))
 end
 
 # Root rule visitor
@@ -248,9 +246,17 @@ function visit_longClassSpecifier(visitor::ASTBuilderVisitor, ctx::Py)
 end
 
 function visit_shortClassSpecifier(visitor::ASTBuilderVisitor, ctx::Py)
-    # For now, return a placeholder - can be expanded later
+    # shortClassSpecifier: IDENT '=' (basePrefix? typeSpecifier classModification?
+    #                                 | 'enumeration' '(' (enumList? | ':') ')') comment
     name = get_text(ctx.IDENT())
-    return BaseModelicaLongClass(name, "", BaseModelicaComposition([], [], [], [], nothing, []))
+    enum_list_ctx = ctx.enumList()
+    if !is_null(enum_list_ctx)
+        values = [get_text(lit.IDENT()) for lit in enum_list_ctx.enumerationLiteral()]
+        return BaseModelicaEnumeration(name, values)
+    else
+        # Type alias — return placeholder for now
+        return BaseModelicaLongClass(name, "", BaseModelicaComposition([], [], [], [], nothing, []))
+    end
 end
 
 function visit_derClassSpecifier(visitor::ASTBuilderVisitor, ctx::Py)
@@ -331,10 +337,10 @@ function visit_composition(visitor::ASTBuilderVisitor, ctx::Py)
     annotation_ctx = ctx.annotationComment()
     if !is_null(annotation_ctx)
         # Handle both single and list cases
-        if pyconvert(Bool, pybuiltins.hasattr(annotation_ctx, "__iter__"))
+        if pyhasattr(annotation_ctx, "__iter__")
             # Multiple annotations - take the last one
-            if pyconvert(Int, pybuiltins.len(annotation_ctx)) > 0
-                annotation = visit_annotationComment(visitor, annotation_ctx[pyconvert(Int, pybuiltins.len(annotation_ctx)) - 1])
+            if pylen(annotation_ctx) > 0
+                annotation = visit_annotationComment(visitor, annotation_ctx[pylen(annotation_ctx) - 1])
             end
         else
             # Single annotation
@@ -346,7 +352,7 @@ function visit_composition(visitor::ASTBuilderVisitor, ctx::Py)
     base_partitions = []
     partition_ctxs = ctx.basePartition()
     if !is_null(partition_ctxs)
-        if pyconvert(Bool, pybuiltins.hasattr(partition_ctxs, "__iter__"))
+        if pyhasattr(partition_ctxs, "__iter__")
             for partition_ctx in partition_ctxs
                 partition = visit_basePartition(visitor, partition_ctx)
                 if !isnothing(partition)
@@ -369,7 +375,7 @@ function visit_basePartition(visitor::ASTBuilderVisitor, ctx::Py)
     clock_clauses = []
     clock_clause_ctxs = ctx.clockClause()
     if !is_null(clock_clause_ctxs)
-        if pyconvert(Bool, pybuiltins.hasattr(clock_clause_ctxs, "__iter__"))
+        if pyhasattr(clock_clause_ctxs, "__iter__")
             for cc_ctx in clock_clause_ctxs
                 push!(clock_clauses, visit_clockClause(visitor, cc_ctx))
             end
@@ -381,7 +387,7 @@ function visit_basePartition(visitor::ASTBuilderVisitor, ctx::Py)
     sub_partitions = []
     sub_partition_ctxs = ctx.subPartition()
     if !is_null(sub_partition_ctxs)
-        if pyconvert(Bool, pybuiltins.hasattr(sub_partition_ctxs, "__iter__"))
+        if pyhasattr(sub_partition_ctxs, "__iter__")
             for sp_ctx in sub_partition_ctxs
                 push!(sub_partitions, visit_subPartition(visitor, sp_ctx))
             end
@@ -411,7 +417,7 @@ function visit_subPartition(visitor::ASTBuilderVisitor, ctx::Py)
     equations = []
     eq_ctxs = ctx.equation()
     if !is_null(eq_ctxs)
-        if pyconvert(Bool, pybuiltins.hasattr(eq_ctxs, "__iter__"))
+        if pyhasattr(eq_ctxs, "__iter__")
             for eq_ctx in eq_ctxs
                 eq = visit_equation(visitor, eq_ctx)
                 if !isnothing(eq)
@@ -547,7 +553,7 @@ function visit_modification(visitor::ASTBuilderVisitor, ctx::Py)
     expr_list = []
     expr_ctxs = ctx.expression()
     if !is_null(expr_ctxs)
-        if pyconvert(Bool, pybuiltins.hasattr(expr_ctxs, "__iter__"))
+        if pyhasattr(expr_ctxs, "__iter__")
             # It's a list
             for expr_ctx in expr_ctxs
                 push!(expr_list, visit_expression(visitor, expr_ctx))
@@ -646,7 +652,7 @@ end
 function visit_prioritizeExpression(visitor::ASTBuilderVisitor, ctx::Py)
     # For now, just return the expression part
     expr_ctxs = ctx.expression()
-    if pyconvert(Bool, pybuiltins.hasattr(expr_ctxs, "__iter__"))
+    if pyhasattr(expr_ctxs, "__iter__")
         return visit_expression(visitor, expr_ctxs[0])
     else
         return visit_expression(visitor, expr_ctxs)
@@ -672,7 +678,7 @@ function visit_equation(visitor::ASTBuilderVisitor, ctx::Py)
         expr_ctxs = ctx.expression()
         if !is_null(expr_ctxs)
             # Get the first expression after '='
-            first_expr = pyconvert(Bool, pybuiltins.hasattr(expr_ctxs, "__iter__")) ? expr_ctxs[0] : expr_ctxs
+            first_expr = pyhasattr(expr_ctxs, "__iter__") ? expr_ctxs[0] : expr_ctxs
             rhs = visit_expression(visitor, first_expr)
 
             comment_text = visit_comment(visitor, ctx.comment())
@@ -813,12 +819,16 @@ function visit_whenEquation(visitor::ASTBuilderVisitor, ctx::Py)
         push!(whens, visit_expression(visitor, expr_ctx))
     end
 
-    # Get all equation lists (simplified)
+    # All body equations go into a single branch (elsewhen not yet supported)
     eq_ctxs = ctx.equation()
-    for expr_ctx in expr_ctxs
-        branch_equations = []
-        push!(thens, branch_equations)
+    branch_equations = []
+    for eq_ctx in eq_ctxs
+        eq = visit_equation(visitor, eq_ctx)
+        if !isnothing(eq)
+            push!(branch_equations, eq)
+        end
     end
+    push!(thens, branch_equations)
 
     return BaseModelicaWhenEquation(whens, thens)
 end
@@ -854,7 +864,7 @@ function visit_ifExpression(visitor::ASTBuilderVisitor, ctx::Py)
     expressions = []
 
     expr_ctxs = ctx.expressionNoDecoration()
-    num_exprs = pyconvert(Int, pybuiltins.len(expr_ctxs))
+    num_exprs = pylen(expr_ctxs)
 
     # Process pairs: condition, then-expression
 

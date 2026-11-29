@@ -1,26 +1,20 @@
-using Test, SafeTestsets
+using SafeTestsets
+using SciMLTesting
 
-const GROUP = get(ENV, "GROUP", "All")
-
-if GROUP == "All" || GROUP == "Quality"
-    @testset "Quality Assurance" begin
-        @safetestset "Quality Assurance" include("qa.jl")
-        @safetestset "JET Static Analysis" include("test_jet.jl")
-    end
+function qa_group()
+    @safetestset "Quality Assurance" include(joinpath(@__DIR__, "qa", "qa.jl"))
+    return nothing
 end
 
-if GROUP == "All" || GROUP == "Core"
-    @testset "BaseModelica" begin
-        @safetestset "Julia Parser Tests" begin
-            include("test_julia_parser.jl")
-        end
-
-        @safetestset "ANTLR Parser Tests" begin
-            include("test_antlr_parser.jl")
-        end
-
-        @safetestset "Error Message Tests" begin
-            include("test_error_messages.jl")
-        end
-    end
-end
+run_tests(;
+    core = function ()
+        @safetestset "Julia Parser Tests" include("test_julia_parser.jl")
+        @safetestset "ANTLR Parser Tests" include("test_antlr_parser.jl")
+        @safetestset "Error Message Tests" include("test_error_messages.jl")
+        @safetestset "Precompile Workload Tests" include("test_precompile_workload.jl")
+        return nothing
+    end,
+    qa = (; env = joinpath(@__DIR__, "qa"), body = qa_group),
+    umbrellas = Dict("Quality" => ["QA"]),
+    all = ["Core", "QA"],
+)

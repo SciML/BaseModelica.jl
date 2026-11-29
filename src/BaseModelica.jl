@@ -1,10 +1,24 @@
 module BaseModelica
 
-using ModelingToolkit
-using ParserCombinator
-using MLStyle
-using CondaPkg
-using PythonCall
+import CondaPkg
+using DiffEqBase: BrownFullBasicInit
+using MLStyle: @data, @match
+import ModelingToolkit
+using ModelingToolkitBase: @discretes, @named, @parameters, System, equations, mtkcompile
+import ModelingToolkitBase
+using ParserCombinator:
+    @E_str, @e_str, @p_str, @with_names, Debug, Delayed, Drop, Lookahead, NoCache, Not, Plus,
+    Space, Star, make, once
+import ParserCombinator
+using PrecompileTools: @compile_workload, @setup_workload
+const set_name = ParserCombinator.set_name
+using PythonCall: Py, pyconvert, pyhasattr, pyimport, pylen
+using SciMLBase: ODEProblem
+import SymbolicIndexingInterface
+using SymbolicUtils: substitute
+import SymbolicUtils
+using Symbolics: @variables, Equation, Num
+import Symbolics
 
 include("ast.jl")
 include("julia_parser.jl")
@@ -12,27 +26,37 @@ include("antlr_parser.jl")
 include("evaluator.jl")
 
 """
-    parse_basemodelica(filename::String; parser::Symbol=:julia)::System
+    parse_basemodelica(filename::AbstractString; parser::Symbol = :antlr)
 
-Parses a BaseModelica .mo file into a ModelingToolkit System.
+Parse a BaseModelica source file into a compiled ModelingToolkit system.
 
 ## Arguments
-- `filename::String`: Path to the .mo file to parse
-- `parser::Symbol=:julia`: Parser to use. Options:
-  - `:julia` - ParserCombinator parser (default)
-  - `:antlr` - ANTLR parser
+- `filename::AbstractString`: Path to a BaseModelica source file.
 
-## Example
+## Keyword Arguments
+- `parser::Symbol = :antlr`: Parsing backend. `:antlr` uses the bundled ANTLR grammar;
+  `:julia` uses the ParserCombinator implementation.
+
+## Returns
+- A compiled `ModelingToolkitBase.System` representing the equations, variables, parameters,
+  and events in `filename`.
+
+## Errors
+- Throws an error when `parser` is neither `:antlr` nor `:julia`, or when the selected parser
+  cannot parse `filename`.
+
+## Examples
 
 ```julia
-# Use ANTLR parser (default)
-parse_basemodelica("testfiles/NewtonCoolingBase.bmo")
-parse_basemodelica("testfiles/NewtonCoolingBase.bmo", parser=:antlr)
-# Use ParserCombinator parser
-parse_basemodelica("testfiles/NewtonCoolingBase.bmo", parser = :julia)
+using BaseModelica
+
+filename = joinpath(pkgdir(BaseModelica), "test", "testfiles", "NewtonCoolingBase.bmo")
+system = parse_basemodelica(filename)
+@assert !isnothing(system)
 ```
 """
-function parse_basemodelica(filename::String; parser::Symbol = :antlr)
+function parse_basemodelica(filename::AbstractString; parser::Symbol = :antlr)
+    filename = String(filename)
     package = if parser == :antlr
         parse_file_antlr(filename)
     elseif parser == :julia
@@ -46,14 +70,31 @@ end
 """
     parse_experiment_annotation(annotation::Union{BaseModelicaAnnotation, Nothing})
 
-Parse experiment annotation to extract simulation parameters.
-Returns a named tuple with StartTime, StopTime, Tolerance, and Interval, or nothing if no experiment annotation exists.
+Extract simulation settings from a parsed BaseModelica experiment annotation.
 
-## Example
+This is a developer-level API for code that already owns a BaseModelica AST. It does not parse
+BaseModelica text and the AST representation is not a supported extension interface for ordinary
+package users. Use [`create_odeproblem`](@ref) to apply experiment settings while importing a
+model.
+
+## Arguments
+- `annotation::Union{BaseModelicaAnnotation, Nothing}`: A parsed AST annotation. Pass `nothing`
+  when the imported model has no annotation.
+
+## Returns
+- `nothing` when no experiment annotation is present or the annotation has no experiment block.
+- A named tuple with `StartTime`, `StopTime`, `Tolerance`, and `Interval` otherwise. Missing
+  fields use the Modelica defaults `0.0`, `1.0`, and `1e-4`; `Interval` remains `nothing` when
+  unspecified.
+
+## Examples
+
 ```julia
-annotation = BaseModelicaAnnotation("annotation(experiment(StartTime = 0, StopTime = 2.0, Tolerance = 1e-06, Interval = 0.004))")
-params = parse_experiment_annotation(annotation)
-# Returns: (StartTime = 0.0, StopTime = 2.0, Tolerance = 1e-06, Interval = 0.004)
+using BaseModelica
+
+parse_experiment_annotation(nothing)
+# output
+nothing
 ```
 """
 function parse_experiment_annotation(annotation::Union{BaseModelicaAnnotation, Nothing})
@@ -124,29 +165,43 @@ function parse_experiment_annotation(annotation::Union{BaseModelicaAnnotation, N
 end
 
 """
-    create_odeproblem(filename::String; parser::Symbol=:antlr, u0=[], kwargs...)
+    create_odeproblem(filename::AbstractString; parser::Symbol = :antlr, u0 = [], kwargs...)
 
-Parse a BaseModelica file and create an ODEProblem with experiment settings from annotations.
-If an experiment annotation is present, StartTime, StopTime, and Tolerance are automatically applied.
+Parse a BaseModelica source file and create an ODE problem with experiment settings.
+
+If the model has an `annotation(experiment(...))` block, its `StartTime` and `StopTime` become
+the problem time span, `Tolerance` becomes `reltol`, and `Interval` becomes `saveat`. Explicit
+keyword arguments override those annotation-derived defaults.
 
 ## Arguments
-- `filename::String`: Path to the .mo file to parse
-- `parser::Symbol=:antlr`: Parser to use (:julia or :antlr)
-- `u0`: Initial conditions (default: [])
-- `kwargs...`: Additional keyword arguments passed to ODEProblem
+- `filename::AbstractString`: Path to a BaseModelica source file.
+- `u0`: Initial conditions forwarded to `SciMLBase.ODEProblem`.
+
+## Keyword Arguments
+- `parser::Symbol = :antlr`: Parsing backend, either `:antlr` or `:julia`.
+- `kwargs...`: Keyword arguments forwarded to `SciMLBase.ODEProblem`. `reltol` and `saveat`
+  override values read from an experiment annotation.
 
 ## Returns
-- A tuple `(prob, sys)` where `prob` is the ODEProblem and `sys` is the System
+- A `SciMLBase.ODEProblem` constructed from the imported ModelingToolkit system.
 
-## Example
+## Errors
+- Throws an error when the parser cannot read `filename` or an unsupported parser is requested.
+
+## Examples
+
 ```julia
 using BaseModelica
 
-prob, sys = create_odeproblem("testfiles/Experiment.bmo")
-# The tspan and tolerances are automatically set from the annotation
+filename = joinpath(pkgdir(BaseModelica), "test", "testfiles", "Experiment.bmo")
+prob = create_odeproblem(filename)
+prob.tspan
+# output
+(0.0, 2.0)
 ```
 """
-function create_odeproblem(filename::String; parser::Symbol = :antlr, u0 = [], kwargs...)
+function create_odeproblem(filename::AbstractString; parser::Symbol = :antlr, u0 = [], kwargs...)
+    filename = String(filename)
     # Parse the file to get the package
     package = if parser == :antlr
         parse_file_antlr(filename)
@@ -158,6 +213,10 @@ function create_odeproblem(filename::String; parser::Symbol = :antlr, u0 = [], k
 
     # Convert to ModelingToolkit
     sys = baseModelica_to_ModelingToolkit(package)
+
+    # Collect tstops from time-based if-equation conditions (e.g. `if time < 1e-5`)
+    # so the ODE solver stops exactly at each discontinuity.
+    model_tstops = isempty(tstops_collection) ? nothing : sort!(collect(tstops_collection))
 
     # Extract experiment annotation from the model's composition
     annotation = nothing
@@ -201,6 +260,8 @@ function create_odeproblem(filename::String; parser::Symbol = :antlr, u0 = [], k
         return prob
     end
 end
+
+include("precompilation.jl")
 
 export parse_basemodelica, create_odeproblem, parse_experiment_annotation
 

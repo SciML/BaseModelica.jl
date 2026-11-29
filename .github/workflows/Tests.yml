@@ -20,24 +20,5 @@ concurrency:
 
 jobs:
   tests:
-    name: "Tests"
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - "1"
-          - "lts"
-          - "pre"
-        group:
-          - Core
-          - Quality
-        exclude:
-          # JET 0.9.x only works on Julia 1.11, JET 0.11.x has dependency conflicts on Julia 1.12
-          # Skip Quality tests on Julia pre (1.12) until JET versioning is resolved
-          - version: "pre"
-            group: "Quality"
-    uses: "SciML/.github/.github/workflows/tests.yml@v1"
-    with:
-      group: "${{ matrix.group }}"
-      julia-version: "${{ matrix.version }}"
+    uses: "SciML/.github/.github/workflows/grouped-tests.yml@v1"
     secrets: "inherit"

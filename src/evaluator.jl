@@ -1,5 +1,6 @@
 # function to convert "AST" to ModelingToolkit
 using ModelingToolkit: t_nounits as t, D_nounits as D
+using DiffEqBase: BrownFullBasicInit
 
 @data BaseModelicaRuntimeTypes begin
     RTRecord()
@@ -10,6 +11,18 @@ using ModelingToolkit: t_nounits as t, D_nounits as D
     RTInteger()
     RTBoolean()
     RTString()
+end
+
+function modelica_type_to_julia(type_str::String)
+    if type_str == "Integer"
+        return Int
+    elseif type_str == "Boolean"
+        return Bool
+    elseif haskey(enum_map, type_str)
+        return Int
+    else  # "Real" or other
+        return Float64
+    end
 end
 
 function eval_AST(expr::BaseModelicaExpr)
@@ -30,9 +43,9 @@ function eval_AST(expr::BaseModelicaExpr)
             BaseModelicaUnaryMinus(operand) => -f(operand)
             BaseModelicaProd(left, right) => f(left) * f(right)
             BaseModelicaDivide(left, right) => f(left) / f(right)
-            BaseModelicaNot(relation) => !(f(relation))
-            BaseModelicaAnd(left, right) => f(left) && f(right)
-            BaseModelicaOr(left, right) => f(left) || f(right)
+            BaseModelicaNot(relation) => ~f(relation)
+            BaseModelicaAnd(left, right) => f(left) & f(right)
+            BaseModelicaOr(left, right) => f(left) | f(right)
             BaseModelicaLEQ(left, right) => f(left) <= f(right)
             BaseModelicaGEQ(left, right) => f(left) >= f(right)
             BaseModelicaLessThan(left, right) => f(left) < f(right)
@@ -44,32 +57,31 @@ function eval_AST(expr::BaseModelicaExpr)
     end
 end
 
-function eval_AST(if_expr::BaseModelicaIfExpression)
-    # Convert if-expression to nested ifelse calls
-    # Structure: conditions[i] with expressions[i] for if/elseif
-    #           expressions[end] is the else value (no condition)
-
-    # Build nested ifelse from right to left
-    function build_nested_ifelse(idx = 1)
-        if idx > length(if_expr.conditions)
-            # We've gone past all conditions, return the else value
-            return eval_AST(if_expr.expressions[end])
-        end
-
-        condition = eval_AST(if_expr.conditions[idx])
-        then_value = eval_AST(if_expr.expressions[idx])
-        else_value = build_nested_ifelse(idx + 1)
-        return ifelse(condition, then_value, else_value)
+function build_nested_ifelse(if_expr::BaseModelicaIfExpression, idx = 1)
+    if idx > length(if_expr.conditions)
+        return eval_AST(if_expr.expressions[end])
     end
+    condition = eval_AST(if_expr.conditions[idx])
+    then_value = eval_AST(if_expr.expressions[idx])
+    else_value = build_nested_ifelse(if_expr, idx + 1)
+    return ifelse(condition, then_value, else_value)
+end
 
-    return build_nested_ifelse()
+function eval_AST(if_expr::BaseModelicaIfExpression)
+    return build_nested_ifelse(if_expr)
 end
 
 include("maps.jl")
 
 function eval_AST(eq::BaseModelicaInitialEquation)
     inner_eq = eq.equation.equation
-    return Dict(eval_AST(inner_eq.lhs) => eval_AST(inner_eq.rhs))
+    # Skip tuple-return assignments like (a, b, , ) = func(...) — not supported
+    inner_eq.lhs isa Vector && return Dict()
+    lhs = eval_AST(inner_eq.lhs)
+    isnothing(lhs) && return Dict()
+    rhs = eval_AST(inner_eq.rhs)
+    isnothing(rhs) && return Dict()
+    return Dict(lhs => rhs)
 end
 
 function eval_AST(eq::BaseModelicaAnyEquation)
@@ -132,6 +144,12 @@ function eval_AST(if_eq::BaseModelicaIfEquation)
     # If length(thens) > length(ifs), thens[end] is the else branch (no condition)
 
     has_else = length(if_eq.thens) > length(if_eq.ifs)
+
+    # Collect tstops from time-based conditions (e.g. time < 1e-5)
+    for cond in if_eq.ifs
+        threshold = extract_time_threshold(cond)
+        isnothing(threshold) || push!(tstops_collection, threshold)
+    end
 
     # Helper to extract RHS for a specific variable from a branch's equation list
     function get_rhs_for_var(var_lhs, branch_equations)
@@ -201,6 +219,9 @@ end
 
 function to_zero_crossing(cond)
     inner = Symbolics.unwrap(cond)
+    if !SymbolicUtils.iscall(inner)
+        return cond - 0.5
+    end
     op = SymbolicUtils.operation(inner)
     args = SymbolicUtils.arguments(inner)
     if op === (>=) || op === (>)
@@ -210,38 +231,174 @@ function to_zero_crossing(cond)
     elseif op === (==)
         return args[1] - args[2]
     else
-        error(
-            "Unsupported when-condition operator: $op. " *
-            "Only simple comparisons (>=, >, <=, <, ==) are supported.",
-        )
+        # Bare Boolean variable applied to time (e.g. u(t)): `when u` means rising edge
+        return cond - 0.5
     end
+end
+
+function eval_when_rhs(expr_ast; in_body = false)
+    # Evaluate a when-equation expression.
+    # in_body=false (condition): pre(x) → x (use current/pre-event value for crossing condition)
+    # in_body=true (affect): pre(x) → Pre(x) (MTK's Pre operator for discrete parameter updates)
+    if expr_ast isa BaseModelicaFunctionCall
+        func_name = expr_ast.func_name
+        fname = if func_name isa BaseModelicaIdentifier
+            func_name.name
+        elseif func_name isa BaseModelicaComponentReference
+            func_name.ref_list[1].name
+        else
+            ""
+        end
+        if fname == "pre"
+            arg = eval_AST(expr_ast.args.args[1])
+            if in_body
+                return ModelingToolkit.Pre(arg)
+            else
+                return arg
+            end
+        else
+            return eval_AST(expr_ast)
+        end
+    elseif expr_ast isa BaseModelicaSum
+        return eval_when_rhs(expr_ast.left; in_body) + eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaMinus
+        return eval_when_rhs(expr_ast.left; in_body) - eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaProd
+        return eval_when_rhs(expr_ast.left; in_body) * eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaDivide
+        return eval_when_rhs(expr_ast.left; in_body) / eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaUnaryMinus
+        return -eval_when_rhs(expr_ast.operand; in_body)
+    elseif expr_ast isa BaseModelicaGEQ
+        return eval_when_rhs(expr_ast.left; in_body) >= eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaLEQ
+        return eval_when_rhs(expr_ast.left; in_body) <= eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaGreaterThan
+        return eval_when_rhs(expr_ast.left; in_body) > eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaLessThan
+        return eval_when_rhs(expr_ast.left; in_body) < eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaEQ
+        return eval_when_rhs(expr_ast.left; in_body) == eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaNEQ
+        return eval_when_rhs(expr_ast.left; in_body) != eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaAnd
+        return eval_when_rhs(expr_ast.left; in_body) & eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaOr
+        return eval_when_rhs(expr_ast.left; in_body) | eval_when_rhs(expr_ast.right; in_body)
+    elseif expr_ast isa BaseModelicaNot
+        return ~eval_when_rhs(expr_ast.relation; in_body)
+    else
+        return eval_AST(expr_ast)
+    end
+end
+
+function eval_when_equation(eq_ast)
+    inner = eq_ast isa BaseModelicaAnyEquation ? eq_ast.equation : eq_ast
+    if inner isa BaseModelicaSimpleEquation
+        lhs = eval_AST(inner.lhs)
+        rhs = eval_when_rhs(inner.rhs; in_body = true)
+        return lhs ~ rhs
+    end
+    return nothing
+end
+
+function collect_when_body_var_names(equations)
+    names = Set{Symbol}()
+    for eq in equations
+        when_eq = nothing
+        if eq isa BaseModelicaWhenEquation
+            when_eq = eq
+        elseif hasproperty(eq, :equation) &&
+                eq.equation isa BaseModelicaSimpleEquation &&
+                eq.equation.lhs isa BaseModelicaWhenEquation
+            when_eq = eq.equation.lhs
+        end
+        if !isnothing(when_eq)
+            for body_eqs in when_eq.thens
+                eq_list = isa(body_eqs, AbstractArray) ? body_eqs : [body_eqs]
+                for body_eq in eq_list
+                    inner = body_eq isa BaseModelicaAnyEquation ? body_eq.equation : body_eq
+                    if inner isa BaseModelicaSimpleEquation &&
+                            inner.lhs isa BaseModelicaComponentReference
+                        push!(names, Symbol(inner.lhs.ref_list[1].name))
+                    end
+                end
+            end
+        end
+    end
+    return names
+end
+
+function get_sample_args(condition_ast)
+    condition_ast isa BaseModelicaFunctionCall || return nothing
+    func_name = condition_ast.func_name
+    fname = if func_name isa BaseModelicaIdentifier
+        func_name.name
+    elseif func_name isa BaseModelicaComponentReference
+        func_name.ref_list[1].name
+    else
+        ""
+    end
+    fname == "sample" || return nothing
+    args = condition_ast.args.args
+    length(args) >= 2 || return nothing
+    return args
 end
 
 function eval_AST(when_eq::BaseModelicaWhenEquation)
     callbacks = []
     for (condition_ast, body_eqs) in zip(when_eq.whens, when_eq.thens)
-        condition_sym = eval_AST(condition_ast)
-        crossing = to_zero_crossing(condition_sym)
-
         affects = Equation[]
+        discrete_params_for_cb = []
         body_eq_list = isa(body_eqs, AbstractArray) ? body_eqs : [body_eqs]
         for eq in body_eq_list
-            eq_obj = eval_AST(eq)
+            eq_obj = eval_when_equation(eq)
             if !isnothing(eq_obj) && isa(eq_obj, Equation)
                 push!(affects, eq_obj)
+                lhs_name = SymbolicIndexingInterface.getname(eq_obj.lhs)
+                if lhs_name in discrete_variable_names
+                    push!(discrete_params_for_cb, eq_obj.lhs)
+                end
             end
         end
 
-        # Only fire on positive zero-crossing (condition becomes true) → Modelica edge semantics
-        push!(callbacks, ModelingToolkit.SymbolicContinuousCallback(
-            [crossing ~ 0], affects; affect_neg = nothing
-        ))
+        sample_args = get_sample_args(condition_ast)
+        if !isnothing(sample_args)
+            # sample(startTime, interval) → PeriodicCallback with the given period
+            interval = Float64(eval_AST(sample_args[2]))
+            push!(
+                callbacks, ModelingToolkitBase.SymbolicDiscreteCallback(
+                    interval, affects;
+                    discrete_parameters = discrete_params_for_cb
+                )
+            )
+        else
+            # Only fire on positive zero-crossing (condition becomes true) → Modelica edge semantics
+            condition_sym = eval_when_rhs(condition_ast; in_body = false)
+            crossing = to_zero_crossing(condition_sym)
+            # A when-condition is scalar, so `crossing ~ 0` is a single Equation.
+            # Annotate the literal as Equation[...] so it is always Vector{Equation}:
+            # without it inference admits a spurious Vector{Vector{Equation}} arm
+            # (crossing is a Union including a vector case) for which
+            # SymbolicContinuousCallback has no matching method.
+            push!(
+                callbacks, ModelingToolkitBase.SymbolicContinuousCallback(
+                    Equation[crossing ~ 0], affects;
+                    affect_neg = nothing,
+                    discrete_parameters = discrete_params_for_cb
+                )
+            )
+        end
     end
     return callbacks
 end
 
 function eval_AST(x::String)
     return x
+end
+
+function eval_AST(x::BaseModelicaString)
+    return x.string
 end
 
 function eval_AST(::Nothing)
@@ -258,7 +415,9 @@ function eval_AST(component::BaseModelicaComponentClause)
     declaration = list[1].declaration
     name = Symbol(declaration.ident[1].name)
     if type_prefix == "parameter"
-        variable_map[name] = only(@parameters($name))
+        component.type_specifier.type == "String" && return nothing
+        julia_type = modelica_type_to_julia(component.type_specifier.type)
+        variable_map[name] = only(@parameters($name::julia_type))
 
         # Extract parameter value from modification
         # Modifications can be:
@@ -327,14 +486,30 @@ function eval_clocked_equation(eq_ast, k)
     return nothing
 end
 
+function extract_time_threshold(cond_ast)
+    is_time_ref(x) = x isa BaseModelicaComponentReference &&
+        length(x.ref_list) == 1 &&
+        x.ref_list[1].name == "time"
+    if (cond_ast isa BaseModelicaLessThan || cond_ast isa BaseModelicaLEQ) &&
+            is_time_ref(cond_ast.left) && cond_ast.right isa BaseModelicaNumber
+        return Float64(cond_ast.right.val)
+    elseif (cond_ast isa BaseModelicaGEQ || cond_ast isa BaseModelicaGreaterThan) &&
+            is_time_ref(cond_ast.left) && cond_ast.right isa BaseModelicaNumber
+        return Float64(cond_ast.right.val)
+    end
+    return nothing
+end
+
 function eval_AST(model::BaseModelicaModel)
     empty!(variable_map)
     empty!(parameter_val_map)
     empty!(clock_map)
+    empty!(discrete_variable_names)
+    empty!(free_parameter_names)
+    empty!(tstops_collection)
+    bool_comparison_names = Set{Symbol}()  # Names of Boolean comparison variables
 
     class_specifier = model.long_class_specifier
-    model_name = class_specifier.name
-    description = class_specifier.description
 
     composition = class_specifier.composition
 
@@ -343,6 +518,10 @@ function eval_AST(model::BaseModelicaModel)
     initial_equations = composition.initial_equations
     parameter_equations = composition.parameter_equations
 
+    # Pre-scan when-equation bodies to find variables that should be discrete parameters.
+    # These variables only change at events and must not have continuous ODE equations.
+    union!(discrete_variable_names, collect_when_body_var_names(equations))
+
     # Two-pass approach for components:
     # Pass 1: Create all symbols in variable_map (without evaluating parameter values)
     # Pass 2: Evaluate parameter values (now all symbols exist for cross-references)
@@ -350,21 +529,55 @@ function eval_AST(model::BaseModelicaModel)
     vars = Num[]
     pars = Num[]
     declaration_eqs = []
+    # Collects stateSelect values keyed by variable name, populated in Pass 2.
+    # Keyed by name (Symbol) rather than the symbol itself so the final state_priorities
+    # dict can be built after Pass 3.5 when variable_map symbols are fully resolved.
+    state_select_raw = Dict{Symbol, Int}()
 
     # Pass 1: Create all variables and parameters in variable_map
     for comp in components
         name = Symbol(comp.component_list[1].declaration.ident[1].name)
         type_prefix = comp.type_prefix.dpc
 
-        if type_prefix == "parameter"
-            variable_map[name] = only(@parameters($name))
+        if type_prefix == "parameter" || haskey(enum_map, comp.type_specifier.type)
+            comp.type_specifier.type == "String" && continue
+            julia_type = modelica_type_to_julia(comp.type_specifier.type)
+            variable_map[name] = only(@parameters($name::julia_type))
             push!(pars, variable_map[name])
         elseif type_prefix == "constant"
-            variable_map[name] = only(@parameters($name))
+            comp.type_specifier.type == "String" && continue
+            julia_type = modelica_type_to_julia(comp.type_specifier.type)
+            variable_map[name] = only(@parameters($name::julia_type))
             push!(pars, variable_map[name])
+        elseif type_prefix == "discrete"
+            # Explicitly declared discrete variables — treat same as when-body discretes.
+            union!(discrete_variable_names, [name])
+            variable_map[name] = only(@discretes($name(t)))
         elseif isnothing(type_prefix)
-            variable_map[name] = only(@variables($name(t)))
-            push!(vars, variable_map[name])
+            if name in discrete_variable_names
+                # Discrete variables only change at events; declare as discretes
+                # so MTK can track them between events without needing D(x)~0.
+                variable_map[name] = only(@discretes($name(t)))
+            elseif comp.type_specifier.type == "Boolean"
+                # Bool comparison vars (e.g. `off = s < 0`) become discrete parameters.
+                # They hold their value between events and are updated by a zero-crossing
+                # callback. ImperativeAffect is used (not discrete_parameters), so dotted
+                # names like `Ideal.off` are fine — Symbolics wraps them in var"..." in
+                # generated code, avoiding any parse issues.
+                push!(bool_comparison_names, name)
+                disc_sym = only(@discretes($name(t)::Bool))
+                # Apply start value if declared (sets the initial discrete state)
+                start_val = get_class_modification_value(
+                    comp.component_list[1].declaration.modification, "start"
+                )
+                default_val = !isnothing(start_val) ? start_val : false
+                disc_sym = ModelingToolkitBase.setdefault(disc_sym, default_val)
+                variable_map[name] = disc_sym
+                # Don't push to vars — discrete parameters appear in all_pars
+            else
+                variable_map[name] = only(@variables($name(t)))
+                push!(vars, variable_map[name])
+            end
         end
     end
 
@@ -374,18 +587,38 @@ function eval_AST(model::BaseModelicaModel)
         name = Symbol(comp.component_list[1].declaration.ident[1].name)
         declaration = comp.component_list[1].declaration
 
-        if type_prefix == "parameter" || type_prefix == "constant"
-            # Collect into parameter_val_map; setdefault is applied in pass 3 below.
-            # We cannot call setdefault here because setdefault returns a NEW symbol
-            # object. A forward reference (e.g. V.signalSource.startTime = V.startTime
-            # where V.startTime is declared later) would embed the OLD stale symbol in
-            # the expression — MTK cannot resolve it. Pass 3 substitutes all references
-            # to concrete values first, then setdefault is called once with clean values.
-            if !isnothing(declaration.modification) && !isempty(declaration.modification)
-                modification = declaration.modification[1]
-                if !isnothing(modification.expr) && !isempty(modification.expr)
-                    value_expr = modification.expr[end]
-                    parameter_val_map[variable_map[name]] = eval_AST(value_expr)
+        if name in discrete_variable_names || name in bool_comparison_names
+            # Discrete/Bool-comparison vars are handled separately; skip pass-2 processing.
+            continue
+        end
+
+        if type_prefix == "parameter" || type_prefix == "constant" ||
+                haskey(enum_map, comp.type_specifier.type)
+            comp.type_specifier.type == "String" && continue
+            # Check for fixed = false (parameter to be solved during initialization)
+            fixed_value = get_class_modification_value(declaration.modification, "fixed")
+            is_free = !isnothing(fixed_value) && fixed_value === false
+
+            if is_free
+                push!(free_parameter_names, name)
+                # start value is an initial guess, not a default
+                start_value = get_class_modification_value(declaration.modification, "start")
+                if !isnothing(start_value)
+                    variable_map[name] = ModelingToolkitBase.setguess(variable_map[name], start_value)
+                end
+            else
+                # Collect into parameter_val_map; setdefault is applied in pass 3 below.
+                # We cannot call setdefault here because setdefault returns a NEW symbol
+                # object. A forward reference (e.g. V.signalSource.startTime = V.startTime
+                # where V.startTime is declared later) would embed the OLD stale symbol in
+                # the expression — MTK cannot resolve it. Pass 3 substitutes all references
+                # to concrete values first, then setdefault is called once with clean values.
+                if !isnothing(declaration.modification) && !isempty(declaration.modification)
+                    modification = declaration.modification[1]
+                    if !isnothing(modification.expr) && !isempty(modification.expr)
+                        value_expr = modification.expr[end]
+                        parameter_val_map[variable_map[name]] = eval_AST(value_expr)
+                    end
                 end
             end
         elseif isnothing(type_prefix)
@@ -393,21 +626,31 @@ function eval_AST(model::BaseModelicaModel)
             start_value = get_class_modification_value(declaration.modification, "start")
             fixed_value = get_class_modification_value(declaration.modification, "fixed")
 
+            var = variable_map[name]
             if !isnothing(start_value)
-                var = variable_map[name]
                 # If fixed=true, use setdefault for initial condition
                 # Otherwise use setguess for guess value
                 is_fixed = !isnothing(fixed_value) &&
                     (fixed_value === true || fixed_value == true)
                 if is_fixed
-                    variable_map[name] = ModelingToolkit.setdefault(var, start_value)
-                    idx = findfirst(v -> ModelingToolkit.getname(v) == name, vars)
-                    vars[idx] = variable_map[name]
+                    variable_map[name] = ModelingToolkitBase.setdefault(var, start_value)
                 else
-                    variable_map[name] = ModelingToolkit.setguess(var, start_value)
-                    idx = findfirst(v -> ModelingToolkit.getname(v) == name, vars)
-                    vars[idx] = variable_map[name]
+                    variable_map[name] = ModelingToolkitBase.setguess(var, start_value)
                 end
+            else
+                # No explicit start: set a default guess of 0.0 so that all variables
+                # have numeric guesses. Without this, MTK's initialization problem can
+                # end up with symbolic (cyclic) guesses when missing_guess_value is not
+                # forwarded through SCCNonlinearProblem → NonlinearProblem.
+                variable_map[name] = ModelingToolkitBase.setguess(var, 0.0)
+            end
+            idx = findfirst(v -> SymbolicIndexingInterface.getname(v) == name, vars)
+            !isnothing(idx) && (vars[idx] = variable_map[name])
+
+            # stateSelect attribute: StateSelect.never/avoid/default/prefer/always → Int 1–5
+            ss_value = get_class_modification_value(declaration.modification, "stateSelect")
+            if !isnothing(ss_value) && ss_value isa Int
+                state_select_raw[name] = ss_value
             end
 
             # Check for declaration equation (e.g. Boolean 'y' = time >= 0.5)
@@ -440,9 +683,17 @@ function eval_AST(model::BaseModelicaModel)
         sym = variable_map[name]
         val = get(parameter_val_map, sym, nothing)
         if !isnothing(val)
-            variable_map[name] = ModelingToolkit.setdefault(sym, val)
+            variable_map[name] = ModelingToolkitBase.setdefault(sym, val)
         end
     end
+
+    # Build state_priorities from stateSelect attributes collected in Pass 2.
+    # variable_map is now fully resolved (after Pass 3.5), so symbol keys are stable.
+    state_priorities = Dict(
+        variable_map[name] => val
+            for (name, val) in state_select_raw
+            if haskey(variable_map, name) && val != Int(StateSelectDefault)
+    )
 
     # Split equations into when-equations (→ continuous callbacks) and regular equations.
     # Julia parser: wrapped as BaseModelicaAnyEquation { equation: BaseModelicaSimpleEquation { lhs: BaseModelicaWhenEquation } }
@@ -451,9 +702,11 @@ function eval_AST(model::BaseModelicaModel)
     regular_equations = []
     for eq in equations
         if eq isa BaseModelicaWhenEquation ||
-                (hasproperty(eq, :equation) &&
-                 eq.equation isa BaseModelicaSimpleEquation &&
-                 eq.equation.lhs isa BaseModelicaWhenEquation)
+                (
+                hasproperty(eq, :equation) &&
+                    eq.equation isa BaseModelicaSimpleEquation &&
+                    eq.equation.lhs isa BaseModelicaWhenEquation
+            )
             push!(when_equation_list, eq)
         else
             push!(regular_equations, eq)
@@ -487,19 +740,33 @@ function eval_AST(model::BaseModelicaModel)
     #println(vars_and_pars)
     #eqs = [substitute(x,vars_and_pars) for x in eqs]
 
-    # Apply initial equations as setdefault on the respective variables.
-    # The key in each dict is the symbolic variable, the value is the initial condition.
-    # Might be able to use the bindings mechanism here in the future?
+    # Apply initial equations:
+    # When free parameters are present, ALL initial equations must go into initialization_eqs
+    # so they collectively constrain the initialization system that solves for the free params.
+    # When no free parameters exist, regular variables use setdefault (simpler, more efficient).
+    # Derivative LHS like der(x) always go to initialization_eqs (can't be setdefault).
+    initialization_eqs = Equation[]
+    has_free_params = !isempty(free_parameter_names)
     for dictionary in [eval_AST(eq) for eq in initial_equations]
         for (var, value) in dictionary
+            found = false
             for (name, sym) in variable_map
                 if isequal(sym, var)
-                    new_sym = ModelingToolkit.setdefault(sym, value)
-                    variable_map[name] = new_sym
-                    idx = findfirst(v -> isequal(v, sym), vars)
-                    !isnothing(idx) && (vars[idx] = new_sym)
+                    found = true
+                    if has_free_params
+                        push!(initialization_eqs, sym ~ value)
+                    else
+                        new_sym = ModelingToolkitBase.setdefault(sym, value)
+                        variable_map[name] = new_sym
+                        idx = findfirst(v -> isequal(v, sym), vars)
+                        !isnothing(idx) && (vars[idx] = new_sym)
+                    end
                     break
                 end
+            end
+            if !found
+                # LHS not in variable_map (e.g. der(x)) → initialization constraint
+                push!(initialization_eqs, var ~ value)
             end
         end
     end
@@ -509,10 +776,73 @@ function eval_AST(model::BaseModelicaModel)
         name = Symbol(param_eq.component_reference.ref_list[1].name)
         var = variable_map[name]
         value = eval_AST(param_eq.expression)
-        variable_map[name] = ModelingToolkit.setguess(var, value)
-        idx = findfirst(v -> ModelingToolkit.getname(v) == name, vars)
+        variable_map[name] = ModelingToolkitBase.setguess(var, value)
+        idx = findfirst(v -> SymbolicIndexingInterface.getname(v) == name, vars)
         !isnothing(idx) && (vars[idx] = variable_map[name])
     end
+
+    # Build discrete callbacks for Bool comparison variables (e.g. `off = s < 0`).
+    # `off` is a discrete parameter (constant between events) so the Jacobian is
+    # smooth between events — no Dirac delta at the switching point.
+    # The callback detects s=0 crossings and updates `off`:
+    #   s goes positive→negative: off becomes true  (affect, diode starts blocking)
+    #   s goes negative→positive: off becomes false (affect_neg, diode starts conducting)
+    # The sanitized name (dots → underscores) avoids an MTK codegen bug where
+    # dotted parameter names produce invalid Julia like `Ideal.offₜ₋₁`.
+    bool_crossing_callbacks = ModelingToolkitBase.SymbolicContinuousCallback[]
+    filtered_eqs = Equation[]
+    for eq in eqs
+        lhs_name = try
+            SymbolicIndexingInterface.getname(eq.lhs)
+        catch
+            nothing
+        end
+        if isa(eq, Equation) && lhs_name in bool_comparison_names
+            off_sym = eq.lhs
+            crossing = try
+                to_zero_crossing(eq.rhs)
+            catch
+                nothing
+            end
+            if !isnothing(crossing)
+                # Use ImperativeAffect to bypass ImplicitDiscreteFunction codegen,
+                # which has a bug with discrete parameter names containing subscripts.
+                affect = ModelingToolkitBase.ImperativeAffect(
+                    (m, o, ctx, integ) -> (; off = true);
+                    modified = (; off = off_sym)
+                )
+                affect_neg = ModelingToolkitBase.ImperativeAffect(
+                    (m, o, ctx, integ) -> (; off = false);
+                    modified = (; off = off_sym)
+                )
+                cb = ModelingToolkitBase.SymbolicContinuousCallback(
+                    Equation[crossing ~ 0],
+                    affect;
+                    affect_neg = affect_neg,
+                    reinitializealg = BrownFullBasicInit(),
+                )
+                push!(bool_crossing_callbacks, cb)
+            else
+                # Not a comparison expression — treat as a constant Bool assignment.
+                concrete_val = try
+                    b = Symbolics.value(eq.rhs)
+                    b isa Bool ? b : nothing
+                catch
+                    nothing
+                end
+                if !isnothing(concrete_val)
+                    variable_map[lhs_name] =
+                        ModelingToolkitBase.setdefault(off_sym, concrete_val)
+                end
+                # Either way, don't add to filtered_eqs: `off` is a discrete parameter.
+            end
+            # Omit the definition equation: `off` is updated by the callback, not by
+            # an algebraic equation in the DAE.
+        else
+            push!(filtered_eqs, eq)
+        end
+    end
+    eqs = filtered_eqs
 
     # Process clock partitions: register clocks then evaluate clocked equations.
     clocked_eqs = []
@@ -553,28 +883,47 @@ function eval_AST(model::BaseModelicaModel)
 
     real_eqs = Equation[declaration_eqs..., eqs..., clocked_eqs...]
 
-    # Variables that only appear in when-equation bodies need D(v) ~ 0 hold dynamics
-    # so they are proper ODE states between events (constant until an event fires).
-    if !isempty(when_callbacks)
-        continuous_syms = Set(Iterators.flatten(Symbolics.get_variables.(real_eqs)))
-        seen = Set()
-        for cb in when_callbacks, affect_eq in cb.affect.affect
-            var_sym = Symbolics.unwrap(affect_eq.lhs)
-            if var_sym ∉ seen
-                push!(seen, var_sym)
-                der_sym = Symbolics.unwrap(D(affect_eq.lhs))
-                if !any(isequal(var_sym, s) || isequal(der_sym, s) for s in continuous_syms)
-                    push!(real_eqs, D(affect_eq.lhs) ~ 0)
-                end
-            end
-        end
-    end
+    # Collect all parameters from variable_map after all passes have applied defaults.
+    # Both regular @parameters and @discretes symbols have PARAMETER type, so this
+    # captures them all — including discrete variables that only appear in callbacks
+    # and would be missed by auto-detection from equations.
+    all_pars = Num[sym for (_, sym) in variable_map if ModelingToolkitBase.isparameter(sym)]
 
-    @named sys = System(real_eqs, t; continuous_events = when_callbacks)
+    # Build bindings for free parameters (fixed=false): p => missing signals MTK to
+    # solve for p during initialization using initialization_eqs.
+    bindings = [variable_map[name] => missing for name in free_parameter_names]
+
+    # Split when-callbacks by type: sample()/periodic → discrete, zero-crossing → continuous.
+    when_continuous = filter(cb -> cb isa ModelingToolkitBase.SymbolicContinuousCallback, when_callbacks)
+    when_discrete = filter(cb -> cb isa ModelingToolkitBase.SymbolicDiscreteCallback, when_callbacks)
+    all_continuous_events = vcat(when_continuous, bool_crossing_callbacks)
+    @named sys = System(
+        real_eqs, t, vars, all_pars;
+        continuous_events = all_continuous_events,
+        discrete_events = when_discrete,
+        initialization_eqs = initialization_eqs,
+        bindings = bindings,
+        state_priorities = state_priorities,
+    )
     return mtkcompile(sys)
 end
 
 function eval_AST(package::BaseModelicaPackage)
+    empty!(enum_map)
+    # Register built-in StateSelect enumeration so StateSelect.prefer etc. resolve correctly.
+    enum_map["StateSelect"] = Dict(
+        :never => Int(StateSelectNever),
+        :avoid => Int(StateSelectAvoid),
+        :default => Int(StateSelectDefault),
+        :prefer => Int(StateSelectPrefer),
+        :always => Int(StateSelectAlways),
+    )
+    for class_def in package.class_defs
+        if class_def isa BaseModelicaClassDefinition && class_def.class isa BaseModelicaEnumeration
+            enum = class_def.class
+            enum_map[enum.name] = Dict(Symbol(v) => i for (i, v) in enumerate(enum.values))
+        end
+    end
     model = package.model
     return eval_AST(model)
 end
@@ -611,9 +960,18 @@ function eval_AST(comp_reference::BaseModelicaComponentReference)
     end
     if ref_name == :AssertionLevel
         return nothing
-    else
-        return variable_map[ref_name]
     end
+
+    # Handle enum value references: EnumType.ValueName → integer
+    if length(comp_reference.ref_list) >= 2
+        type_name = comp_reference.ref_list[1].name
+        value_name = Symbol(comp_reference.ref_list[2].name)
+        if haskey(enum_map, type_name) && haskey(enum_map[type_name], value_name)
+            return enum_map[type_name][value_name]
+        end
+    end
+
+    return get(variable_map, ref_name, nothing)
 end
 
 function baseModelica_to_ModelingToolkit(package::BaseModelicaPackage)
