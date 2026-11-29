@@ -11,7 +11,7 @@ baseModelica
       (decoration? classDefinition ';' | decoration? globalConstant ';')*
       decoration? 'model' longClassSpecifier ';'
       (annotationComment ';')?
-      'end' IDENT ';'
+      'end' IDENT ';' EOF
     ;
 
 versionHeader

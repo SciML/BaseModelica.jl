@@ -217,6 +217,21 @@ end
         end
     end
 
+    @testset "Trailing source is diagnosed" begin
+        source = "//! base 0.1.0\npackage P model M end M; end P;\n"
+        for suffix in ("Real junk;", "`", "Real junk; `")
+            err = try
+                BaseModelica.parse_with_antlr(source * suffix)
+            catch e
+                e
+            end
+            @test err isa BaseModelica.BaseModelicaParseError
+            if endswith(suffix, "`") && err isa BaseModelica.BaseModelicaParseError
+                @test occursin("token recognition error", err.msg)
+            end
+        end
+    end
+
     @testset "File errors include the filename" begin
         temp_file = tempname() * ".bmo"
         try
