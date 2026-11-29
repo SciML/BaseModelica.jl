@@ -297,11 +297,14 @@ BM = BaseModelica
         newton_annotation = newton_package.model.long_class_specifier.composition.annotation
         @test isnothing(newton_annotation)
 
-        # Test that user can override annotation values
-        prob_override = BM.create_odeproblem(experiment_path, parser = :antlr, reltol = 1.0e-8, saveat = 0.01)
+        # The user can override solver settings, and the annotation supplies the time span.
+        prob_override = BM.create_odeproblem(
+            experiment_path; parser = :antlr, reltol = 1.0e-8, saveat = 0.01, tspan = (0.25, 0.5)
+        )
         @test prob_override isa ODEProblem
         @test prob_override.kwargs[:reltol] == 1.0e-8  # User override
         @test prob_override.kwargs[:saveat] == 0.01  # User override
+        @test prob_override.tspan[1] == 0.0  # Still from annotation
         @test prob_override.tspan[2] == 2.0  # Still from annotation
     end
 

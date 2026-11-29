@@ -170,8 +170,9 @@ end
 Parse a BaseModelica source file and create an ODE problem with experiment settings.
 
 If the model has an `annotation(experiment(...))` block, its `StartTime` and `StopTime` become
-the problem time span, `Tolerance` becomes `reltol`, and `Interval` becomes `saveat`. Explicit
-keyword arguments override those annotation-derived defaults.
+the problem time span. Otherwise the time span defaults to `(0.0, 1.0)`. Passing a `tspan`
+keyword leaves the problem's time span unchanged. The annotation supplies `reltol` from
+`Tolerance` and `saveat` from `Interval` when `Interval` is specified.
 
 ## Arguments
 - `filename::AbstractString`: Path to a BaseModelica source file.
