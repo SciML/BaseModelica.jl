@@ -17,6 +17,54 @@ function regression_model(body)
     return path
 end
 
+@testset "Sample clock precision ($parser)" for parser in (:julia, :antlr)
+    path = regression_model(
+        """
+            Real 'x'(start = 0.0, fixed = true);
+            discrete Real 'count'(start = 0.0);
+          equation
+            der('x') = 1.0;
+            when sample(0, 0.0009765625) then
+              'count' = pre('count') + 1.0;
+            end when;
+        """
+    )
+    sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
+    start, period = 2.0^40, 2.0^-10
+    ticks = start .+ (0:4) .* period
+    midpoints = ticks .+ period / 2
+    for (t0, initial_tick) in ((start, true), (first(midpoints), false))
+        sol = solve(ODEProblem(sys, [], (t0, last(midpoints))), Tsit5(); dt = 8period, adaptive = false)
+        @test sol.retcode == ReturnCode.Success
+        @test all(in(sol.t), filter(>=(t0), ticks))
+        @test [sol(t; idxs = sys.count) for t in midpoints] == (0:4) .+ initial_tick
+    end
+end
+
+@testset "Boolean transition with a near-root operand ($parser)" for parser in (:julia, :antlr)
+    path = regression_model(
+        """
+            Real 'x'(start = 0.0, fixed = true);
+            Boolean 'b';
+            Boolean 'jumped';
+            discrete Real 'flag'(start = 0.0);
+            discrete Real 'edges'(start = 0.0);
+          equation
+            der('x') = 1.0;
+            'b' = 'x' > 0.5 or (time + 1) * 1e-12 > 1e-10;
+            'jumped' = 'flag' > 0.5 or (time + 1) * 1e-12 > 1e-10;
+            when 'x' > 0.25 then 'flag' = 1.0; end when;
+            when 'b' then 'edges' = pre('edges') + 1.0; end when;
+        """
+    )
+    sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
+    sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
+    @test sol.retcode == ReturnCode.Success
+    @test [sol(t; idxs = sys.b) for t in (0.4, 0.6)] == [0, 1]
+    @test [sol(t; idxs = sys.edges) for t in (0.4, 0.6)] == [0, 1]
+    @test [sol(t; idxs = sys.jumped) for t in (0.2, 0.4)] == [0, 1]
+end
+
 @testset "Event regression tests ($parser)" for parser in (:julia, :antlr)
     @testset "Retained algebraic equation with a when and no Boolean: solve-level saveat" begin
         path = regression_model(

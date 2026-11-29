@@ -19,8 +19,8 @@
 # - A discrete callback, checked after every step, re-evaluates the Booleans when one of
 #   them disagrees with its definition. That happens when a relation jumps at another event
 #   (`reinit`, a `when` assignment) instead of crossing zero. A relation within
-#   `ROOT_TOLERANCE` of its root is undetermined there, and the Booleans that depend on it
-#   keep their value.
+#   `ROOT_TOLERANCE` of its root is undetermined there. A Boolean keeps its value if
+#   changing the undetermined inputs can change the result.
 #
 # The callbacks use the same root finding and reinitialization as the `when` callbacks of
 # the `:mtk` backend: ModelingToolkit then compiles them into one vector callback, which
@@ -55,14 +55,13 @@ end
 const BOOLEAN_CONNECTIVES = (&, |, !, ~, xor, ifelse)
 const RELATIONS = (<, <=, >, >=)
 
-# The atoms of the Boolean expression `x`: everything that is not a connective or a
-# Boolean of `relation_boolean_syms`, e.g. relations and Boolean parameters.
-function boolean_atoms!(atoms, x, values)
+# The atoms of the Boolean expression `x`, such as relations and Boolean parameters.
+function boolean_atoms!(atoms, x)
     x = Symbolics.unwrap(x)
-    (x isa Bool || any(isequal(x), values)) && return atoms
+    x isa Bool && return atoms
     x isa SymbolicUtils.BasicSymbolic && SymbolicUtils.isconst(x) && return atoms
     if SymbolicUtils.iscall(x) && SymbolicUtils.operation(x) in BOOLEAN_CONNECTIVES
-        foreach(arg -> boolean_atoms!(atoms, arg, values), SymbolicUtils.arguments(x))
+        foreach(arg -> boolean_atoms!(atoms, arg), SymbolicUtils.arguments(x))
     elseif !any(isequal(x), atoms)
         push!(atoms, x)
     end
@@ -99,23 +98,78 @@ function crossing_scale(atom)
     return 1 + abs(a) + abs(b)
 end
 
-function evaluate_boolean(expr, values)
-    value = concrete_value(SymbolicUtils.substitute(expr, values; fold = Val(true)))
-    value isa Bool || error("could not evaluate the Boolean expression $expr (got $value)")
-    return value
+function partial_boolean_value(expr, inputs)
+    haskey(inputs, expr) && return inputs[expr]
+    value = concrete_value(expr)
+    value isa Bool && return value
+    op = SymbolicUtils.operation(expr)
+    args = SymbolicUtils.arguments(expr)
+    if op === ifelse
+        condition = partial_boolean_value(args[1], inputs)
+        ismissing(condition) ||
+            return partial_boolean_value(args[condition ? 2 : 3], inputs)
+        yes, no = partial_boolean_value(args[2], inputs),
+            partial_boolean_value(args[3], inputs)
+        return isequal(yes, no) ? yes : missing
+    end
+    return op(map(arg -> partial_boolean_value(arg, inputs), args)...)
 end
+
+# Missing propagates through the Boolean connectives unless known inputs decide
+# the result. Check both completions when repeated atoms could still decide it.
+function boolean_mismatch(expr, inputs, uncertain, previous, i = 1)
+    value = partial_boolean_value(expr, inputs)
+    ismissing(value) || return value != previous
+    atom = uncertain[i]
+    inputs[atom] = false
+    changes = boolean_mismatch(expr, inputs, uncertain, previous, i + 1)
+    if changes
+        inputs[atom] = true
+        changes = boolean_mismatch(expr, inputs, uncertain, previous, i + 1)
+    end
+    inputs[atom] = missing
+    return changes
+end
+
+# Keep the definition and its input keys as data in the generated mismatch guard.
+struct RelationBooleanGuard
+    definition::Any
+    inputs::Vector{Any}
+end
+
+function relation_boolean_mismatch(
+        guard::RelationBooleanGuard, previous::Bool, observed::Union{Integer, AbstractFloat}...
+    )
+    inputs = Dict{Any, Union{Bool, Missing}}()
+    uncertain = Any[]
+    for (atom, value) in zip(guard.inputs, observed)
+        inputs[atom] = value < 0 ? missing : Bool(value)
+        value < 0 && push!(uncertain, atom)
+    end
+    return boolean_mismatch(guard.definition, inputs, uncertain, previous)
+end
+
+# Scalarization calls the operation with symbolic arguments before code generation.
+function relation_boolean_mismatch(guard::RelationBooleanGuard, previous, observed...)
+    return SymbolicUtils.term(
+        relation_boolean_mismatch, guard, Symbolics.unwrap(previous), Symbolics.unwrap.(observed)...
+    )
+end
+
+SymbolicUtils.promote_symtype(::typeof(relation_boolean_mismatch), types...) = Bool
+SymbolicUtils.promote_shape(::typeof(relation_boolean_mismatch), ::SymbolicUtils.ShapeT...) = SymbolicUtils.shape(false)
 
 """
     RelationBooleanUpdate
 
 The affect of the relation-Boolean callbacks: event iteration over the Booleans.
 
-- `definitions[k]`: the definition of the k-th modified Boolean, whose value expression
-  (`b > 0.5`) is `values[k]`.
-- `atoms`: the atoms of the definitions, observed at the event; `crossings[i]` is the index
-  of the crossing of `atoms[i]` among the observed crossings, or 0.
-- `forced`: atom index => value, for the relations whose crossing triggered the event.
-- `depends[k]`: the indices of the atoms of `definitions[k]`.
+  - `definitions[k]`: the definition of the k-th modified Boolean, whose value expression
+    (`b > 0.5`) is `values[k]`.
+  - `atoms`: the atoms of the definitions, observed at the event; `crossings[i]` is the index
+    of the crossing of `atoms[i]` among the observed crossings, or 0.
+  - `forced`: atom index => value, for the relations whose crossing triggered the event.
+  - `depends[k]`: the indices of the atoms of `definitions[k]`.
 """
 struct RelationBooleanUpdate
     definitions::Vector{Any}
@@ -138,28 +192,29 @@ function (update::RelationBooleanUpdate)(modified, observed, ctx, integ)
     observed = Base.front(values(observed))
     # observed: the atoms, then |crossing| and the scale of each crossing
     ncross = (length(observed) - natoms) ÷ 2
-    undetermined = falses(natoms)
-    substitutions = Dict{Any, Any}()
+    uncertain = falses(natoms)
+    inputs = Dict{Any, Union{Bool, Missing}}()
     for (i, atom) in enumerate(update.atoms)
         if haskey(update.forced, i)
-            substitutions[atom] = update.forced[i]
+            inputs[atom] = update.forced[i]
         else
-            substitutions[atom] = Bool(observed[i])
             j = update.crossings[i]
-            j == 0 || (
-                undetermined[i] = observed[natoms + j] <=
-                    ROOT_TOLERANCE * observed[natoms + ncross + j]
-            )
+            uncertain[i] = j != 0 &&
+                !(observed[natoms + j] > ROOT_TOLERANCE * observed[natoms + ncross + j])
+            inputs[atom] = uncertain[i] ? missing : Bool(observed[i])
         end
     end
-    frozen = [any(i -> undetermined[i], deps) for deps in update.depends]
+    uncertain_atoms = [
+        update.atoms[filter(i -> uncertain[i], deps)]
+            for deps in update.depends
+    ]
     current = Bool[v > 0.5 for v in old[1:n]]
     for _ in 0:length(current)
         for (value, b) in zip(update.values, current)
-            substitutions[value] = b
+            inputs[value] = b
         end
         next = Bool[
-            frozen[k] ? current[k] : evaluate_boolean(d, substitutions)
+            xor(current[k], boolean_mismatch(d, inputs, uncertain_atoms[k], current[k]))
                 for (k, d) in enumerate(update.definitions)
         ]
         next == current && break
@@ -284,9 +339,11 @@ function lower_relation_booleans(eqs, model_name; blocks = WhenBlock[])
     discrete_events = Any[]
     if !isempty(defined)
         definitions_ = Any[Symbolics.unwrap(definitions[names[k]]) for k in defined]
-        atoms = Any[]
-        foreach(d -> boolean_atoms!(atoms, d, values), definitions_)
-        depends = [findall(a -> any(isequal(a), boolean_atoms!(Any[], d, values)), atoms) for d in definitions_]
+        defined_values = values[defined]
+        defined_set = Set(defined_values)
+        definition_atoms = [boolean_atoms!(Any[], d) for d in definitions_]
+        atoms = unique!(Any[a for inputs in definition_atoms for a in inputs if !(a in defined_set)])
+        depends = [findall(a -> any(isequal(a), inputs), atoms) for inputs in definition_atoms]
         # Distinct crossings; `a < b` and `b > a` share theirs, with opposite signs
         crossings = Any[]
         crossing_of = zeros(Int, length(atoms))
@@ -324,7 +381,7 @@ function lower_relation_booleans(eqs, model_name; blocks = WhenBlock[])
         }(Tuple(Num.(vcat(atoms, abs.(crossings), scales, [t]))))
         function affect(forced; ctx = nothing)
             update = RelationBooleanUpdate(
-                definitions_, values[defined], atoms, crossing_of, forced, depends
+                definitions_, defined_values, atoms, crossing_of, forced, depends
             )
             return ModelingToolkitBase.ImperativeAffect(update; modified, observed, ctx)
         end
@@ -344,20 +401,33 @@ function lower_relation_booleans(eqs, model_name; blocks = WhenBlock[])
                 )
             )
         end
-        # Mismatches of the Booleans whose relations are all away from their roots
-        mismatch = sum(eachindex(defined)) do k
-            determined = prod(
-                (
-                    ifelse(abs(crossings[crossing_of[i]]) > ROOT_TOLERANCE * scales[crossing_of[i]], 1.0, 0.0)
-                        for i in depends[k] if crossing_of[i] != 0
-                );
-                init = 1.0
-            )
-            determined * abs(ifelse(definitions_[k], 1.0, 0.0) - syms[defined[k]])
+        away = [
+            abs(crossings[j]) > ROOT_TOLERANCE * scales[j]
+                for j in eachindex(crossings)
+        ]
+        mismatch = Num(false)
+        for (k, definition) in enumerate(definitions_)
+            previous = relation_boolean_value(syms[defined[k]])
+            changed = Num(definition) != previous
+            crossing_indices = filter(!iszero, crossing_of[depends[k]])
+            if !isempty(crossing_indices)
+                known = reduce(&, away[crossing_indices])
+                boolean_inputs = filter(in(defined_set), definition_atoms[k])
+                inputs = vcat(atoms[depends[k]], boolean_inputs)
+                observed_values = map(depends[k]) do i
+                    value = ifelse(Num(atoms[i]), 1, 0)
+                    j = crossing_of[i]
+                    return j == 0 ? value : ifelse(away[j], value, -1)
+                end
+                guard = RelationBooleanGuard(definition, inputs)
+                certain_mismatch = Num(relation_boolean_mismatch(guard, previous, observed_values..., boolean_inputs...))
+                changed = ifelse(changed, ifelse(known, true, certain_mismatch), false)
+            end
+            mismatch |= Num(changed)
         end
         push!(
             discrete_events, ModelingToolkitBase.SymbolicDiscreteCallback(
-                Symbolics.unwrap(mismatch > 0.5), affect(Dict{Int, Bool}());
+                Symbolics.unwrap(mismatch), affect(Dict{Int, Bool}());
                 reinitializealg = EVENT_REINITIALIZATION
             )
         )

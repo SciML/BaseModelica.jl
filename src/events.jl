@@ -581,12 +581,22 @@ end
 # and remakes never share mutable callback state.
 struct WhenSelection
     blocks::Vector{WhenBlock}
+    samples::Vector{Tuple{Float64, Float64}}
+    sample_of::Vector{Int}
+    sample_window::Float64
     root::Int
     direction::Int
     root_directions::Vector{Int}
     nsnapshots::Int
     initialize::Bool
 end
+
+function sample_clocks(blocks)
+    return unique(Tuple{Float64, Float64}[b.sample for b in blocks if !isnothing(b.sample)])
+end
+
+# Keep the event-time window strictly below half of every clock period.
+sample_window(samples) = minimum(last, samples; init = Inf) / 4
 
 function WhenSelection(blocks, root, direction, nsnapshots; initialize = false)
     signs = zeros(Int, length(blocks))
@@ -599,15 +609,37 @@ function WhenSelection(blocks, root, direction, nsnapshots; initialize = false)
         end
         signs[root] = 1
     end
-    return WhenSelection(blocks, root, direction, signs, nsnapshots, initialize)
+    samples = sample_clocks(blocks)
+    sample_of = [something(findfirst(isequal(b.sample), samples), 0) for b in blocks]
+    return WhenSelection(
+        blocks, samples, sample_of, sample_window(samples),
+        root, direction, signs, nsnapshots, initialize
+    )
 end
 
 const WHEN_ROOT_TOLERANCE = 64eps(Float64)
 
-same_event_time(a, b) = isfinite(b) && abs(a - b) <= 32eps(Float64) * max(1, abs(a), abs(b))
+same_event_time(a, b, window = Inf) = isfinite(b) &&
+    abs(a - b) <= min(window, 32eps(Float64) * max(1, abs(a), abs(b)))
 
-sample_tick(time, start, interval) = time >= start &&
-    abs((time - start) / interval - round((time - start) / interval)) <= 32eps(Float64) * max(1, abs((time - start) / interval))
+function advance_sample_tick(start, interval, index, tick)
+    next_index = index + 1
+    next_tick = muladd(next_index, interval, start)
+    # When the grid is finer than the spacing of solver times, multiple indices
+    # can round to one instant. The next distinct solver time then has a tick.
+    return next_index, max(nextfloat(tick), next_tick)
+end
+
+function initial_sample_tick(time, start, interval, window)
+    time < start && return 0.0, start
+    index = round((time - start) / interval)
+    index >= maxintfloat(Float64) && return maxintfloat(Float64), time
+    tick = muladd(index, interval, start)
+    if tick < time && !same_event_time(time, tick, window)
+        return advance_sample_tick(start, interval, index, tick)
+    end
+    return index, tick
+end
 
 function (select::WhenSelection)(modified, observed, ctx, integ)
     n = length(select.blocks)
@@ -618,25 +650,46 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
     # Seed their edge history from the initialized solution, including relations
     # exactly on a root. Sample clocks may still select their initial tick below.
     previous = select.initialize ? copy(current) : old[1:n] .> 0.5
+    tolerance_offset = 3n + 4 + select.nsnapshots
+    sample_offset = tolerance_offset + n
+    time_offset = sample_offset + length(select.samples)
+    due = falses(length(select.samples))
+    clock_window = select.initialize || select.root != 0 ? select.sample_window : 0.0
+    for (j, (start, interval)) in enumerate(select.samples)
+        index_slot = sample_offset + j
+        time_slot = time_offset + j
+        index, tick = old[index_slot], old[time_slot]
+        if select.initialize
+            index, tick = initial_sample_tick(time, start, interval, select.sample_window)
+        end
+        due[j] = time >= start && same_event_time(time, tick, clock_window)
+        if due[j]
+            index, tick = advance_sample_tick(start, interval, index, tick)
+        end
+        old[index_slot], old[time_slot] = index, tick
+    end
     # A root and a clock can report the same instant a few floating-point units
-    # apart. Retain the selected branches and the event's pre-values across them.
-    if !same_event_time(time, old[2n + 3])
+    # apart. A new tick starts a fresh event even within the root tolerance.
+    sampled = any(due)
+    if !same_event_time(time, old[2n + 3], select.sample_window) ||
+            (sampled && old[2n + 2] > 0.5)
         old[(n + 1):(2n)] .= 0.0
+        old[2n + 2] = 0.0
         old[2n + 3] = time
         old[2n + 4] = 0.0
         for i in 1:select.nsnapshots
             old[2n + 4 + i] = observed[Symbol(:snapshot, i)]
         end
     end
+    sampled && (old[2n + 2] = 1.0)
     selected_before = old[(n + 1):(2n)] .> 0.5
     active = copy(selected_before)
-    tolerance_offset = 3n + 4 + select.nsnapshots
     # Every root pass must handle its own crossing (and proportional crossings):
     # later roots at this instant can lie outside the crossing-value tolerance.
     # On the first pass, also check for a sign change within the event-time window.
     # This selects steep/late coincident roots before lower-priority cascades can run.
     if select.root != 0
-        first_root = !same_event_time(time, old[2n + 1])
+        first_root = !same_event_time(time, old[2n + 1], select.sample_window)
         # Estimate changes along the solution tangent over the event-time window.
         # Extrapolate the tangent, not the interpolant. A step of 1024 windows
         # resolves the rate above roundoff while keeping nonlinear error local.
@@ -674,7 +727,8 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
             # Retain this scale for discrete iteration at this root. Its symbolic
             # mismatch guard must use the same tolerance or it would never settle.
             # Extrapolation may leave a crossing's domain (e.g. sqrt near zero).
-            old[tolerance_offset + i] = isfinite(change) ? max(ROOT_TOLERANCE, abs(change)) : ROOT_TOLERANCE
+            old[tolerance_offset + i] = isfinite(change) ?
+                max(ROOT_TOLERANCE, abs(change)) : ROOT_TOLERANCE
             if select.root_directions[i] != 0
                 current[i] = select.direction * select.root_directions[i] > 0
                 # A rising root is an edge even if no accepted solver step observed
@@ -706,7 +760,8 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
         # Preserve the direction selected by the continuous callback.
         for (i, block) in enumerate(select.blocks)
             isnothing(block.crossing) && continue
-            tolerance = same_event_time(time, old[2n + 1]) ? old[tolerance_offset + i] : ROOT_TOLERANCE
+            tolerance = same_event_time(time, old[2n + 1], select.sample_window) ?
+                old[tolerance_offset + i] : ROOT_TOLERANCE
             abs(observed[Symbol(:crossing, i)]) <= tolerance &&
                 (current[i] = previous[i])
         end
@@ -715,8 +770,7 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
         if isnothing(block.sample)
             active[i] |= when_edge(current[i], previous[i]; initialize = select.initialize)
         else
-            start, interval = block.sample
-            active[i] |= !same_event_time(time, old[2n + 2]) && sample_tick(time, start, interval)
+            active[i] |= due[select.sample_of[i]]
         end
     end
     # The block list is in chain/priority order. Clear lower-priority branches
@@ -747,8 +801,6 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
     old[1:n] = Float64.(current)
     old[(n + 1):(2n)] = Float64.(active)
     active == selected_before || (old[2n + 4] = 1.0)
-    any(b -> !isnothing(b.sample) && sample_tick(time, b.sample...), select.blocks) &&
-        (old[2n + 2] = time)
     return NamedTuple{keys(modified)}(Tuple(old))
 end
 
@@ -760,15 +812,10 @@ end
 
 function (clock::SampleSelection)(modified, observed, ctx, integ)
     selected = clock.select(modified, observed, ctx, integ)
-    time = observed.time
-    next_time = minimum(clock.select.blocks) do block
-        isnothing(block.sample) && return Inf
-        start, interval = block.sample
-        ticks = (time - start) / interval
-        k = max(0, floor(ticks + 32eps(Float64) * max(1, abs(ticks))) + 1)
-        return start + k * interval
-    end
-    next_time <= integ.sol.prob.tspan[2] && add_tstop!(integ, next_time)
+    time_offset = 4length(clock.select.blocks) + 4 + clock.select.nsnapshots + length(clock.select.samples)
+    next_time = minimum(selected[time_offset + j] for j in eachindex(clock.select.samples))
+    isfinite(next_time) && next_time <= integ.sol.prob.tspan[2] &&
+        add_tstop!(integ, next_time)
     return merge(selected, (; next_sample = next_time))
 end
 
@@ -1022,35 +1069,67 @@ function lower_discrete(::MTKEventsBackend, model::DiscreteModel)
     isempty(blocks) && return lowered
     validate_when_structure(blocks)
     validate_when_body_reads(model)
+    samples = sample_clocks(blocks)
+    for (start, interval) in samples
+        interval > 0 || unsupported("sample() interval must be positive")
+        start == 0 ||
+            unsupported("sample(start, interval) with start ≠ 0 is not supported by the :mtk discrete backend")
+    end
     n = length(blocks)
     previous = [only(@discretes($(gensym(:when_previous))(t))) for _ in blocks]
     active = [only(@discretes($(gensym(:when_active))(t))) for _ in blocks]
     root_time = only(@discretes($(gensym(:when_root_time))(t)))
-    sample_time = only(@discretes($(gensym(:when_sample_time))(t)))
+    sampled = only(@discretes($(gensym(:when_sampled))(t)))
     event_time = only(@discretes($(gensym(:when_event_time))(t)))
     ready = only(@discretes($(gensym(:when_ready))(t)))
     next_sample = only(@discretes($(gensym(:when_next_sample))(t)))
-    snapshot_sources = unique(vcat(model.variables, first.(model.discretes), collect(values(relation_boolean_syms))))
+    snapshot_sources = unique(
+        vcat(
+            model.variables, first.(model.discretes), collect(values(relation_boolean_syms))
+        )
+    )
     snapshots = [only(@discretes($(gensym(:when_pre))(t))) for _ in snapshot_sources]
     execute = [only(@discretes($(gensym(:when_execute))(t))) for _ in blocks]
     root_tolerances = [only(@discretes($(gensym(:when_root_tolerance))(t))) for _ in blocks]
-    bookkeeping = vcat(previous, active, [root_time, sample_time, event_time, ready], snapshots, execute, root_tolerances)
+    sample_indices = [only(@discretes($(gensym(:when_tick_index))(t))) for _ in samples]
+    sample_times = [only(@discretes($(gensym(:when_tick_time))(t))) for _ in samples]
+    bookkeeping = vcat(
+        previous, active, [root_time, sampled, event_time, ready], snapshots, execute,
+        root_tolerances, sample_indices, sample_times
+    )
     append!(lowered.parameters, vcat(bookkeeping, [next_sample]))
     append!(
         lowered.initial_conditions,
-        [p => 0.0 for p in vcat(previous, active, snapshots, execute, root_tolerances, [ready])]
+        [
+            p => 0.0
+                for p in vcat(
+                    previous, active, snapshots, execute, root_tolerances, sample_indices, [sampled, ready]
+                )
+        ]
     )
-    append!(lowered.initial_conditions, [root_time => -Inf, sample_time => -Inf, event_time => -Inf, next_sample => Inf])
-    modified = NamedTuple{(Tuple(Symbol(:m, i) for i in eachindex(bookkeeping))..., :next_sample)}(
+    append!(lowered.initial_conditions, [p => Inf for p in sample_times])
+    append!(
+        lowered.initial_conditions,
+        [root_time => -Inf, event_time => -Inf, next_sample => Inf]
+    )
+    modified = NamedTuple{
+        (
+            Tuple(Symbol(:m, i) for i in eachindex(bookkeeping))..., :next_sample,
+        ),
+    }(
         Tuple(vcat(bookkeeping, [next_sample]))
     )
     condition_reads = Any[]
     for block in blocks
-        isnothing(block.condition) || condition_pre_arguments!(condition_reads, block.condition)
+        isnothing(block.condition) ||
+            condition_pre_arguments!(condition_reads, block.condition)
     end
-    at_event = abs(t - event_time) <= 32eps(Float64) * max(1, abs(t))
+    event_window = 32eps(Float64) * max(1, abs(t))
+    isempty(samples) || (event_window = min(event_window, sample_window(samples)))
+    at_event = abs(t - event_time) <= event_window
     condition_pre = Dict(
-        ModelingToolkit.Pre(var) => ifelse(at_event, snapshot, relation_boolean_left_limit(var))
+        ModelingToolkit.Pre(var) =>
+            ifelse(at_event, snapshot, relation_boolean_left_limit(var))
             for (var, snapshot) in zip(snapshot_sources, snapshots)
     )
     condition_value(block) = isnothing(block.condition) ? Num(false) :
@@ -1090,7 +1169,7 @@ function lower_discrete(::MTKEventsBackend, model::DiscreteModel)
     # Check discrete Boolean transitions after the relation-Boolean iteration, rather
     # than trying to find a continuous root in a piecewise constant parameter.
     mismatch = Num(false)
-    at_root = abs(t - root_time) <= 32eps(Float64) * max(1, abs(t))
+    at_root = abs(t - root_time) <= event_window
     for (i, block) in enumerate(blocks)
         isnothing(block.condition) && continue
         changed = Num(condition_value(block)) != (previous[i] > 0.5)
@@ -1110,22 +1189,20 @@ function lower_discrete(::MTKEventsBackend, model::DiscreteModel)
         lowered.event_iteration, ModelingToolkitBase.SymbolicDiscreteCallback(
             concrete_value(mismatch) === false ? Float64[] : Symbolics.unwrap(mismatch),
             selection();
-            initialize = any(b -> !isnothing(b.sample), blocks) ? nothing : selection(; initialize = true),
+            initialize = isempty(samples) ? selection(; initialize = true) : nothing,
             reinitializealg = EVENT_REINITIALIZATION
         )
     )
-    samples = [b.sample for b in blocks if !isnothing(b.sample)]
-    for (start, interval) in samples
-        interval > 0 || unsupported("sample() interval must be positive")
-        start == 0 ||
-            unsupported("sample(start, interval) with start ≠ 0 is not supported by the :mtk discrete backend")
-    end
     if !isempty(samples)
         clock = ModelingToolkitBase.ImperativeAffect(
             SampleSelection(WhenSelection(blocks, 0, 0, length(snapshots))); modified, observed
         )
         initial_clock = ModelingToolkitBase.ImperativeAffect(
-            SampleSelection(WhenSelection(blocks, 0, 0, length(snapshots); initialize = true)); modified, observed
+            SampleSelection(
+                WhenSelection(
+                    blocks, 0, 0, length(snapshots); initialize = true
+                )
+            ); modified, observed
         )
         push!(
             lowered.discrete_events, ModelingToolkitBase.SymbolicDiscreteCallback(
