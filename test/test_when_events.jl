@@ -3,13 +3,14 @@ using OrdinaryDiffEq: ODEProblem, Tsit5, solve
 using Test
 
 @testset "When event priority" begin
-    function integrate_when(when_body)
+    function integrate_when(when_body; t0 = 0.0, declarations = "", parameters = [])
         source = """
         //! base 0.1.0
         package 'WhenEvents'
           model 'WhenEvents'
             Real 'x'(start = 0.0, fixed = true);
             Real 'y'(start = 0.0, fixed = true);
+            $declarations
           equation
             der('x') = 'y';
             $when_body
@@ -20,7 +21,9 @@ using Test
             write(io, source)
             close(io)
             sys = parse_basemodelica(path; parser = :antlr)
-            prob = ODEProblem(sys, [sys.x => 0.0, sys.y => 0.0], (0.0, 0.75))
+            u0 = [sys.x => 0.0, sys.y => 0.0]
+            append!(u0, [getproperty(sys, name) => value for (name, value) in parameters])
+            prob = ODEProblem(sys, u0, (t0, 0.75))
             sol = solve(prob, Tsit5(); abstol = 1.0e-10, reltol = 1.0e-10)
             sol(0.75; idxs = sys.x)
         end
@@ -64,6 +67,17 @@ using Test
             end when;
             """
         ) ≈ 0.25
+    end
+
+    @testset "Periodic event offset" begin
+        @test integrate_when("when sample(0.125, 0.5) then 'y' = 1.0; end when;") ≈ 0.625
+        @test integrate_when("when sample(0.125, 0.5) then 'y' = pre('y') + 1; end when;"; t0 = 0.25) ≈ 0.125
+        @test integrate_when(
+            "when sample('offset', 'interval') then 'y' = 1.0; end when;";
+            declarations = "parameter Real 'offset' = 0.0; parameter Real 'interval' = 0.5;",
+            parameters = [:offset => 0.125]
+        ) ≈ 0.625
+        @test integrate_when("when sample(0.5, 0.25) then 'y' = 1.0; end when;") ≈ 0.25
     end
 
     @testset "Falling edge leaves the branch assignment alone" begin

@@ -13,7 +13,7 @@ import ParserCombinator
 using PrecompileTools: @compile_workload, @setup_workload
 const set_name = ParserCombinator.set_name
 using PythonCall: Py, pyconvert, pyhasattr, pyimport, pylen
-using SciMLBase: ODEProblem
+using SciMLBase: ODEProblem, PeriodicClock, add_tstop!
 import SymbolicIndexingInterface
 using SymbolicUtils: substitute
 import SymbolicUtils
@@ -37,6 +37,15 @@ Parse a BaseModelica source file into a compiled ModelingToolkit system.
 - `parser::Symbol = :antlr`: Parsing backend. `:antlr` uses the bundled ANTLR grammar;
   `:julia` uses the ParserCombinator implementation.
 
+With the ANTLR backend, periodic clock partitions support scalar Real assignments, including
+`previous(y)`, `sample(x)`, and `sample(x, clock)` on the assignment's clock. Sample inputs can be `time` or a
+continuous state with an explicit `der(x) = ...` equation. A clock
+declared as `Clock(dt)` or `Clock(counter, resolution)` ticks at the simulation start and
+then at that constant interval. The first `previous(y)` reads the declared start value
+(default zero). Continuous equations can read a clocked output with `hold(y)`.
+An ordinary `when sample(start, interval)` uses the declared time grid after initialization.
+Its start and interval can depend on model parameters.
+
 ## Returns
 - A compiled `ModelingToolkitBase.System` representing the equations, variables, parameters,
   and events in `filename`.
@@ -44,6 +53,7 @@ Parse a BaseModelica source file into a compiled ModelingToolkit system.
 ## Errors
 - Throws an error when `parser` is neither `:antlr` nor `:julia`, or when the selected parser
   cannot parse `filename`.
+- Clocked algorithms and compound clocked equations raise an `ArgumentError` during import.
 
 ## Examples
 

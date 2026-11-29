@@ -25,35 +25,35 @@ function modelica_type_to_julia(type_str::String)
     end
 end
 
-function eval_AST(expr::BaseModelicaExpr)
-    return let f = eval_AST
-        @match expr begin
-            BaseModelicaNumber(val) => val
-            BaseModelicaBool(val) => begin
-                # val can be either a string "true"/"false" or a boolean true/false
-                if isa(val, Bool)
-                    val
-                else
-                    val == "true"
-                end
+eval_AST(expr::BaseModelicaExpr) = eval_expression(expr, eval_AST)
+
+function eval_expression(expr::BaseModelicaExpr, f)
+    return @match expr begin
+        BaseModelicaNumber(val) => val
+        BaseModelicaBool(val) => begin
+            # val can be either a string "true"/"false" or a boolean true/false
+            if isa(val, Bool)
+                val
+            else
+                val == "true"
             end
-            BaseModelicaFactor(base, exp) => (f(base))^f(exp)
-            BaseModelicaSum(left, right) => (f(left)) + (f(right))
-            BaseModelicaMinus(left, right) => f(left) - f(right)
-            BaseModelicaUnaryMinus(operand) => -f(operand)
-            BaseModelicaProd(left, right) => f(left) * f(right)
-            BaseModelicaDivide(left, right) => f(left) / f(right)
-            BaseModelicaNot(relation) => ~f(relation)
-            BaseModelicaAnd(left, right) => f(left) & f(right)
-            BaseModelicaOr(left, right) => f(left) | f(right)
-            BaseModelicaLEQ(left, right) => f(left) <= f(right)
-            BaseModelicaGEQ(left, right) => f(left) >= f(right)
-            BaseModelicaLessThan(left, right) => f(left) < f(right)
-            BaseModelicaGreaterThan(left, right) => f(left) > f(right)
-            BaseModelicaEQ(left, right) => f(left) == f(right)
-            BaseModelicaNEQ(left, right) => f(left) != f(right)
-            _ => nothing
         end
+        BaseModelicaFactor(base, exp) => (f(base))^f(exp)
+        BaseModelicaSum(left, right) => (f(left)) + (f(right))
+        BaseModelicaMinus(left, right) => f(left) - f(right)
+        BaseModelicaUnaryMinus(operand) => -f(operand)
+        BaseModelicaProd(left, right) => f(left) * f(right)
+        BaseModelicaDivide(left, right) => f(left) / f(right)
+        BaseModelicaNot(relation) => ~f(relation)
+        BaseModelicaAnd(left, right) => f(left) & f(right)
+        BaseModelicaOr(left, right) => f(left) | f(right)
+        BaseModelicaLEQ(left, right) => f(left) <= f(right)
+        BaseModelicaGEQ(left, right) => f(left) >= f(right)
+        BaseModelicaLessThan(left, right) => f(left) < f(right)
+        BaseModelicaGreaterThan(left, right) => f(left) > f(right)
+        BaseModelicaEQ(left, right) => f(left) == f(right)
+        BaseModelicaNEQ(left, right) => f(left) != f(right)
+        _ => nothing
     end
 end
 
@@ -388,14 +388,9 @@ function eval_AST(when_eq::BaseModelicaWhenEquation, when_parameters)
 
         sample_args = get_sample_args(condition_ast)
         if !isnothing(sample_args)
-            # sample(startTime, interval) → PeriodicCallback with the given period
-            interval = Float64(eval_AST(sample_args[2]))
-            push!(
-                callbacks, ModelingToolkitBase.SymbolicDiscreteCallback(
-                    interval, affects;
-                    discrete_parameters = discrete_params_for_cb
-                )
-            )
+            length(sample_args) == 2 || throw(ArgumentError("Expected sample(start, interval) in when condition"))
+            start, interval = eval_AST.(sample_args)
+            append!(callbacks, periodic_callbacks(start, interval, affects, discrete_params_for_cb, when_parameters))
         else
             # Only fire on positive zero-crossing (condition becomes true) → Modelica edge semantics
             condition_sym = eval_when_rhs(condition_ast; in_body = false)
@@ -466,49 +461,7 @@ function eval_AST(component::BaseModelicaComponentClause)
     end
 end
 
-function eval_clocked_rhs(expr_ast, k)
-    # Recursively evaluate a clocked RHS, mapping previous(x) → x(k-1).
-    if expr_ast isa BaseModelicaFunctionCall
-        func_name = expr_ast.func_name
-        fname = if func_name isa BaseModelicaIdentifier
-            func_name.name
-        elseif func_name isa BaseModelicaComponentReference
-            func_name.ref_list[1].name
-        else
-            ""
-        end
-        if fname == "previous"
-            arg = eval_AST(expr_ast.args.args[1])
-            return arg(k - 1)
-        else
-            return eval_AST(expr_ast)
-        end
-    elseif expr_ast isa BaseModelicaSum
-        return eval_clocked_rhs(expr_ast.left, k) + eval_clocked_rhs(expr_ast.right, k)
-    elseif expr_ast isa BaseModelicaMinus
-        return eval_clocked_rhs(expr_ast.left, k) - eval_clocked_rhs(expr_ast.right, k)
-    elseif expr_ast isa BaseModelicaProd
-        return eval_clocked_rhs(expr_ast.left, k) * eval_clocked_rhs(expr_ast.right, k)
-    elseif expr_ast isa BaseModelicaDivide
-        return eval_clocked_rhs(expr_ast.left, k) / eval_clocked_rhs(expr_ast.right, k)
-    elseif expr_ast isa BaseModelicaUnaryMinus
-        return -eval_clocked_rhs(expr_ast.operand, k)
-    else
-        return eval_AST(expr_ast)
-    end
-end
-
-function eval_clocked_equation(eq_ast, k)
-    # Evaluate a simple equation inside a clock partition.
-    # LHS variable becomes var(k); RHS evaluates with previous(x) → x(k-1).
-    inner = eq_ast isa BaseModelicaAnyEquation ? eq_ast.equation : eq_ast
-    if inner isa BaseModelicaSimpleEquation
-        lhs_var = eval_AST(inner.lhs)
-        rhs = eval_clocked_rhs(inner.rhs, k)
-        return lhs_var(k) ~ rhs
-    end
-    return nothing
-end
+include("clocks.jl")
 
 function extract_time_threshold(cond_ast)
     is_time_ref(x) = x isa BaseModelicaComponentReference &&
@@ -527,7 +480,6 @@ end
 function eval_AST(model::BaseModelicaModel)
     empty!(variable_map)
     empty!(parameter_val_map)
-    empty!(clock_map)
     empty!(discrete_variable_names)
     empty!(free_parameter_names)
     empty!(tstops_collection)
@@ -546,6 +498,11 @@ function eval_AST(model::BaseModelicaModel)
     # These variables only change at events and must not have continuous ODE equations.
     union!(discrete_variable_names, collect_when_body_var_names(equations))
 
+    clock_equations, clock_targets = periodic_partitions(composition.base_partitions)
+    isdisjoint(keys(clock_targets), discrete_variable_names) ||
+        throw(ArgumentError("A clocked variable also has a when assignment"))
+    union!(discrete_variable_names, keys(clock_targets))
+
     # Two-pass approach for components:
     # Pass 1: Create all symbols in variable_map (without evaluating parameter values)
     # Pass 2: Evaluate parameter values (now all symbols exist for cross-references)
@@ -563,7 +520,12 @@ function eval_AST(model::BaseModelicaModel)
         name = Symbol(comp.component_list[1].declaration.ident[1].name)
         type_prefix = comp.type_prefix.dpc
 
-        if type_prefix == "parameter" || haskey(enum_map, comp.type_specifier.type)
+        if haskey(clock_targets, name)
+            declaration = comp.component_list[1].declaration
+            comp.type_specifier.type == "Real" && isnothing(type_prefix) && isnothing(declaration.array_subs) ||
+                throw(ArgumentError("Expected scalar Real clocked variable $name"))
+            variable_map[name] = only(@discretes($name(t)))
+        elseif type_prefix == "parameter" || haskey(enum_map, comp.type_specifier.type)
             comp.type_specifier.type == "String" && continue
             julia_type = modelica_type_to_julia(comp.type_specifier.type)
             variable_map[name] = only(@parameters($name::julia_type))
@@ -611,6 +573,10 @@ function eval_AST(model::BaseModelicaModel)
         name = Symbol(comp.component_list[1].declaration.ident[1].name)
         declaration = comp.component_list[1].declaration
 
+        if haskey(clock_targets, name)
+            history = get_class_modification_value(declaration.modification, "start")
+            variable_map[name] = ModelingToolkitBase.setdefault(variable_map[name], something(history, 0.0))
+        end
         if name in discrete_variable_names || name in bool_comparison_names
             # Discrete/Bool-comparison vars are handled separately; skip pass-2 processing.
             continue
@@ -869,44 +835,9 @@ function eval_AST(model::BaseModelicaModel)
     end
     eqs = filtered_eqs
 
-    # Process clock partitions: register clocks then evaluate clocked equations.
-    clocked_eqs = []
-    for partition in composition.base_partitions
-        for cc in partition.clock_clauses
-            clock_name = Symbol(cc.name)
-            clock_map[clock_name] = eval_AST(cc.expression)
-        end
-        for sp in partition.sub_partitions
-            clock_sym = nothing
-            for arg in sp.clock_args
-                arg_name = arg.name isa BaseModelicaIdentifier ? arg.name.name : arg.name
-                if arg_name == "clock"
-                    if !isnothing(arg.modification) &&
-                            !isnothing(arg.modification.expr) &&
-                            !isempty(arg.modification.expr)
-                        ref = arg.modification.expr[end]
-                        ref_name = ref isa BaseModelicaComponentReference ?
-                            Symbol(ref.ref_list[1].name) : Symbol(ref.name)
-                        clock_sym = clock_map[ref_name]
-                    end
-                end
-            end
+    append!(when_callbacks, clock_callbacks(clock_equations, clock_targets, eqs, when_parameters))
 
-            if isnothing(clock_sym)
-                error("Could not resolve clock for subpartition")
-            end
-
-            k = ModelingToolkit.ShiftIndex(clock_sym)
-            for eq in sp.equations
-                ceq = eval_clocked_equation(eq, k)
-                if !isnothing(ceq)
-                    push!(clocked_eqs, ceq)
-                end
-            end
-        end
-    end
-
-    real_eqs = Equation[declaration_eqs..., eqs..., clocked_eqs...]
+    real_eqs = Equation[declaration_eqs..., eqs...]
 
     # Collect all parameters from variable_map after all passes have applied defaults.
     # Both regular @parameters and @discretes symbols have PARAMETER type, so this
@@ -960,11 +891,7 @@ function eval_AST(function_args::BaseModelicaFunctionArgs)
 end
 
 function eval_AST(function_call::BaseModelicaFunctionCall)
-    if function_call.func_name isa BaseModelicaComponentReference
-        function_name = Symbol(function_call.func_name.ref_list[1].name)
-    else
-        function_name = Symbol(function_call.func_name.name)
-    end
+    function_name = call_name(function_call)
 
     # Skip assert calls - they are verification statements, not equations
     if function_name == :assert
