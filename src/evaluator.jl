@@ -345,9 +345,19 @@ function get_sample_args(condition_ast)
     return args
 end
 
-function eval_AST(when_eq::BaseModelicaWhenEquation)
+function eval_AST(when_eq::BaseModelicaWhenEquation, when_parameters)
     callbacks = []
-    for (condition_ast, body_eqs) in zip(when_eq.whens, when_eq.thens)
+    dispatchers = ModelingToolkitBase.SymbolicDiscreteCallback[]
+    branches = zip(when_eq.whens, when_eq.thens)
+    inactive = length(branches) + 1
+    priority = nothing
+    if length(branches) > 1
+        name = gensym(:when_branch)
+        priority = ModelingToolkitBase.setdefault(only(@discretes($name(t))), inactive)
+        push!(when_parameters, priority)
+    end
+
+    for (index, (condition_ast, body_eqs)) in enumerate(branches)
         affects = Equation[]
         discrete_params_for_cb = []
         body_eq_list = isa(body_eqs, AbstractArray) ? body_eqs : [body_eqs]
@@ -360,6 +370,20 @@ function eval_AST(when_eq::BaseModelicaWhenEquation)
                     push!(discrete_params_for_cb, eq_obj.lhs)
                 end
             end
+        end
+
+        if !isnothing(priority)
+            # Record the lowest triggered index before any branch changes the model.
+            # The dispatchers run after continuous callbacks and this chain's timers.
+            push!(affects, priority ~ inactive)
+            push!(discrete_params_for_cb, priority)
+            push!(
+                dispatchers, ModelingToolkitBase.SymbolicDiscreteCallback(
+                    priority == index, affects; discrete_parameters = discrete_params_for_cb
+                )
+            )
+            affects = Equation[priority ~ min(ModelingToolkit.Pre(priority), index)]
+            discrete_params_for_cb = [priority]
         end
 
         sample_args = get_sample_args(condition_ast)
@@ -390,7 +414,7 @@ function eval_AST(when_eq::BaseModelicaWhenEquation)
             )
         end
     end
-    return callbacks
+    return append!(callbacks, dispatchers)
 end
 
 function eval_AST(x::String)
@@ -729,11 +753,12 @@ function eval_AST(model::BaseModelicaModel)
         end
     end
 
-    # Build continuous callbacks from when-equations
+    # Build callbacks and branch selectors from when-equations.
     when_callbacks = []
+    when_parameters = Num[]
     for eq in when_equation_list
         when_eq = eq isa BaseModelicaWhenEquation ? eq : eq.equation.lhs
-        append!(when_callbacks, eval_AST(when_eq))
+        append!(when_callbacks, eval_AST(when_eq, when_parameters))
     end
 
     #vars_and_pars = merge(Dict(vars .=> vars), Dict(pars .=> pars))
@@ -888,6 +913,7 @@ function eval_AST(model::BaseModelicaModel)
     # captures them all — including discrete variables that only appear in callbacks
     # and would be missed by auto-detection from equations.
     all_pars = Num[sym for (_, sym) in variable_map if ModelingToolkitBase.isparameter(sym)]
+    append!(all_pars, when_parameters)
 
     # Build bindings for free parameters (fixed=false): p => missing signals MTK to
     # solve for p during initialization using initialization_eqs.
