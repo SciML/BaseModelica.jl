@@ -11,6 +11,7 @@
 #   - spatialDistribution(...)                  — transport PDE approximation
 #   - edge(b), change(v), reinit(x, e)          — discrete event semantics
 #   - initial(), terminal()                     — event phase booleans
+#   - sample(start, interval)                   — periodic event generation
 #   - String(...)                               — string conversion (not relevant for ODE)
 #   - Integer(enum), EnumType(i)               — enumeration conversion
 #
@@ -20,21 +21,6 @@
 #   - symmetric(A), skew(x)                    — matrix construction
 #   - outerProduct(x, y), cross(x, y)          — need LinearAlgebra
 #   - promote(A, n)                            — dimension promotion
-
-function periodic_clock(args)
-    if length(args) == 2
-        all(a -> a isa Integer && !(a isa Bool) && a > 0, args) ||
-            throw(ArgumentError("Clock counter and resolution must be positive integers"))
-        return ModelingToolkit.Clock(args[1] // args[2])
-    end
-    if length(args) == 1
-        dt = only(args)
-        if dt isa Real && !(dt isa Union{Bool, Num}) && isfinite(dt) && dt > 0
-            return ModelingToolkit.Clock(dt)
-        end
-    end
-    throw(ArgumentError("Expected a constant positive periodic Clock interval"))
-end
 
 function_map = Dict(
     # ── Derivative operator (Spec 3.7.4) ──────────────────────────────────────
@@ -122,13 +108,9 @@ function_map = Dict(
     :terminate => x -> nothing,
 
     # -- Clocked Variables --
-    :sample => x -> throw(ArgumentError("Clocked sample requires a periodic subpartition")),
-    :hold => x -> begin
-        signal = only(x)
-        ModelingToolkitBase.isparameter(signal) || throw(ArgumentError("hold requires a clocked variable"))
-        signal
-    end,
-    :Clock => periodic_clock,
+    :sample => x -> ModelingToolkit.Sample(x...),
+    :hold => x -> ModelingToolkit.Hold(x...),
+    :Clock => x -> ModelingToolkit.Clock(x...),
 )
 
 # holds variables, populated by evaluating component_clause
@@ -150,3 +132,6 @@ enum_map = Dict{String, Dict{Symbol, Int}}()
 
 # threshold times extracted from if-equations with `time < constant` conditions
 tstops_collection = Set{Float64}()
+
+# holds named clocks for clocked partitions, populated during partition evaluation
+clock_map = Dict{Symbol, Any}()
