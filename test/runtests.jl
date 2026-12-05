@@ -8,6 +8,7 @@ end
 
 run_tests(;
     core = function ()
+        @safetestset "When branch equations" include("test_when_branches.jl")
         @safetestset "Julia Parser Tests" include("test_julia_parser.jl")
         @safetestset "ANTLR Parser Tests" include("test_antlr_parser.jl")
         @safetestset "README Example Tests" include("test_readme.jl")
