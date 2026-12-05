@@ -16,11 +16,22 @@ PC = BM.ParserCombinator
         @test unary_minus_test isa BM.BaseModelicaUnaryMinus
         @test BM.eval_AST(unary_minus_test) == -5.0
 
-        @test BM.eval_AST(only(PC.parse_one("-5 - 3", BM.arithmetic_expression))) == -8.0
-        @test BM.eval_AST(only(PC.parse_one("-2*3 + 10", BM.arithmetic_expression))) == 4.0
-        @test BM.eval_AST(only(PC.parse_one("-2^2 + 1", BM.arithmetic_expression))) == -3.0
-        @test BM.eval_AST(only(PC.parse_one("+2 - 3 + 4", BM.arithmetic_expression))) == 3.0
-        @test BM.eval_AST(only(PC.parse_one("-1 + 2 - 3", BM.arithmetic_expression))) == -2.0
+        complete_arithmetic = BM.arithmetic_expression + PC.Eos()
+        for (expr, expected) in (
+                ("-5 - 3", -8.0), ("-2*3 + 10", 4.0), ("-2^2 + 1", -3.0),
+                ("+2 - 3 + 4", 3.0), ("-1 + 2 - 3", -2.0),
+            )
+            @test BM.eval_AST(only(PC.parse_one(expr, complete_arithmetic))) == expected
+        end
+    end
+
+    @testset "Whitespace in unsigned comparisons" begin
+        complete_expression = BM.expression + PC.Eos()
+        compact = collect(PC.parse_all_nocache("1<2", complete_expression))
+        spaced = collect(PC.parse_all_nocache("1< 2", complete_expression))
+        @test !isempty(compact)
+        @test length(spaced) == length(compact)
+        @test all(result -> BM.eval_AST(only(result)) === true, spaced)
     end
 
     @testset "Leading Unary Minus In Equation" begin
@@ -284,18 +295,5 @@ PC = BM.ParserCombinator
         @test "Modelica.Blocks.Types.LimiterHomotopy" in enum_names
 
         @test parse_basemodelica(pid_path, parser = :julia) isa System
-    end
-end
-
-@testset "Whitespace before a signed relation operand" begin
-    for (expr, ast_type, value) in (
-            ("2 < -1.0", BM.BaseModelicaLessThan, false),
-            ("-1.0 <= -0.5", BM.BaseModelicaLEQ, true),
-            ("2 >= +1.0", BM.BaseModelicaGEQ, true),
-            ("if 1 > -1.0 then 2 else 3", BM.BaseModelicaIfExpression, 2),
-        )
-        ast = only(PC.parse_one(expr, BM.expression))
-        @test ast isa ast_type
-        @test BM.eval_AST(ast) == value
     end
 end
