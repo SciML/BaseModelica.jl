@@ -310,7 +310,7 @@ function component_reference_or_function_call(input_list)
 end
 
 list2string(x) = isempty(x) ? x : reduce(*, x)
-spc = Drop(Star(Space()))
+spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
 # Base Modelica grammar
 @with_names begin
     NL = p"\r\n" | p"\n" | p"\r"
@@ -440,7 +440,7 @@ spc = Drop(Star(Space()))
     arithmetic_expression = add_operator[0:1] + spc + term + spc +
         Star(add_operator + spc + term) |> create_arithmetic_expression
 
-    subscript = (E":" > BMColon) | expression
+    subscript = (spc + E":" + spc > BMColon) | expression
     array_subscripts.matcher = E"[" + subscript + Star(E"," + subscript) + E"]" |>
         BaseModelicaArraySubscripts
     annotation_comment = E"annotation" + class_modification |>
