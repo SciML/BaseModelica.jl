@@ -24,7 +24,7 @@ const BM = BaseModelica
             components = package.model.long_class_specifier.composition.components
             comments = Dict(
                 c.component_list[1].declaration.ident[1].name => c.component_list[1].comment
-                for c in components
+                    for c in components
             )
             described = comments["described"]
             @test (name == :antlr ? described : described.string) == "description"
