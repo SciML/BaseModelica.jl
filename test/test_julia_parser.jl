@@ -28,6 +28,33 @@ PC = BM.ParserCombinator
         @test BM.eval_AST(annotation_test) === nothing
     end
 
+    @testset "Comments and colon subscripts" begin
+        comments_path = joinpath(@__DIR__, "testfiles", "TrailingComments.bmo")
+        code = """
+            using BaseModelica, ModelingToolkit
+            system = parse_basemodelica(ARGS[1]; parser = :julia)
+            @assert system isa System
+            @assert length(unknowns(system)) == 1
+            """
+        function bounded_child(code, args...; timeout = 300.0)
+            proc = run(
+                `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $code $args`;
+                wait = false
+            )
+            finished = timedwait(() -> process_exited(proc), timeout)
+            if finished !== :ok
+                kill(proc)
+            end
+            wait(proc)
+            return finished === :ok && success(proc)
+        end
+        @test !bounded_child("sleep(60)"; timeout = 1.0)
+        @test bounded_child(code, comments_path)
+        for input in ("[1,:]", "[1, :]", "[1, : ]")
+            @test only(PC.parse_one(input, BM.array_subscripts)) isa BM.BaseModelicaArraySubscripts
+        end
+    end
+
     @testset "Newton Cooling" begin
         newton_path = joinpath(
             dirname(dirname(pathof(BM))), "test", "testfiles", "NewtonCoolingBase.bmo"
