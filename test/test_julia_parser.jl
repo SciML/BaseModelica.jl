@@ -31,11 +31,11 @@ PC = BM.ParserCombinator
     @testset "Comments and colon subscripts" begin
         comments_path = joinpath(@__DIR__, "testfiles", "TrailingComments.bmo")
         code = """
-            using BaseModelica, ModelingToolkit
-            system = parse_basemodelica(ARGS[1]; parser = :julia)
-            @assert system isa System
-            @assert length(unknowns(system)) == 1
-            """
+        using BaseModelica, ModelingToolkit
+        system = parse_basemodelica(ARGS[1]; parser = :julia)
+        @assert system isa System
+        @assert length(unknowns(system)) == 1
+        """
         function bounded_child(code, args...; timeout = 300.0)
             proc = run(
                 `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $code $args`;
