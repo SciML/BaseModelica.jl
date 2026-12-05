@@ -15,6 +15,24 @@ PC = BM.ParserCombinator
         unary_minus_test = only(PC.parse_one("-5", BM.arithmetic_expression))
         @test unary_minus_test isa BM.BaseModelicaUnaryMinus
         @test BM.eval_AST(unary_minus_test) == -5.0
+
+        @test BM.eval_AST(only(PC.parse_one("-5 - 3", BM.arithmetic_expression))) == -8.0
+        @test BM.eval_AST(only(PC.parse_one("-2*3 + 10", BM.arithmetic_expression))) == 4.0
+        @test BM.eval_AST(only(PC.parse_one("-2^2 + 1", BM.arithmetic_expression))) == -3.0
+        @test BM.eval_AST(only(PC.parse_one("+2 - 3 + 4", BM.arithmetic_expression))) == 3.0
+        @test BM.eval_AST(only(PC.parse_one("-1 + 2 - 3", BM.arithmetic_expression))) == -2.0
+    end
+
+    @testset "Leading Unary Minus In Equation" begin
+        unary_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "UnaryMinusLeading.bmo"
+        )
+        unary_system = parse_basemodelica(unary_path, parser = :julia)
+        dv_eq = only(filter(eq -> isequal(eq.lhs, BM.D(unary_system.v)), equations(unary_system)))
+        rhs_val = ModelingToolkit.substitute(
+            dv_eq.rhs, Dict(unary_system.x => 2.0, unary_system.v => 3.0)
+        )
+        @test ModelingToolkit.Symbolics.value(rhs_val) ≈ -2.3
     end
 
     @testset "Annotation Parsing" begin
@@ -266,5 +284,18 @@ PC = BM.ParserCombinator
         @test "Modelica.Blocks.Types.LimiterHomotopy" in enum_names
 
         @test parse_basemodelica(pid_path, parser = :julia) isa System
+    end
+end
+
+@testset "Whitespace before a signed relation operand" begin
+    for (expr, ast_type, value) in (
+            ("2 < -1.0", BM.BaseModelicaLessThan, false),
+            ("-1.0 <= -0.5", BM.BaseModelicaLEQ, true),
+            ("2 >= +1.0", BM.BaseModelicaGEQ, true),
+            ("if 1 > -1.0 then 2 else 3", BM.BaseModelicaIfExpression, 2),
+        )
+        ast = only(PC.parse_one(expr, BM.expression))
+        @test ast isa ast_type
+        @test BM.eval_AST(ast) == value
     end
 end

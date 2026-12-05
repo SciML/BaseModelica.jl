@@ -69,13 +69,19 @@ function create_term(input_list)
 end
 
 function create_arithmetic_expression(input_list)
-    # Handle unary minus case - if first element is a minus operator
-    if length(input_list) >= 2 && input_list[1] isa BMSubtract
-        return BaseModelicaUnaryMinus(input_list[2])
+    start = 1
+    left_el = input_list[1]
+    if length(input_list) >= 2 && input_list[1] isa Union{BMAdd, BMElementWiseAdd}
+        left_el = input_list[2]
+        start = 2
+    elseif length(input_list) >= 2 &&
+            input_list[1] isa Union{BMSubtract, BMElementWiseSubtract}
+        left_el = BaseModelicaUnaryMinus(input_list[2])
+        start = 2
     end
 
-    left_el = input_list[1]
-    for (i, element) in enumerate(input_list)
+    for i in start:length(input_list)
+        element = input_list[i]
         left_el = @match element begin
             ::BMAdd => BaseModelicaSum(left_el, input_list[i + 1]) #make a sum between the previous item and next item
             ::BMElementWiseAdd => BaseModelicaElementWiseSum(left_el, input_list[i + 1])
@@ -530,7 +536,7 @@ spc = Drop(Star(Space()))
     #equations
 
     relation = arithmetic_expression + spc +
-        (relational_operator + arithmetic_expression)[0:1]
+        (relational_operator + spc + arithmetic_expression)[0:1]
     logical_factor = (e"not"[0:1] |> (x -> !isempty(x) ? BMNOT() : nothing)) + spc +
         relation |> create_relation
     logical_term = logical_factor + spc + Star((E"and" > BMAND) + spc + logical_factor) |>
