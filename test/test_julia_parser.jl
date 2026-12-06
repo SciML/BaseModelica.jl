@@ -25,6 +25,22 @@ PC = BM.ParserCombinator
         end
     end
 
+    @testset "Signed comparison operands" begin
+        complete_expression = BM.expression + PC.Eos()
+        for (expr, expected) in (
+                ("2 < -1.0", false), ("2 >= +1.0", true),
+                ("2 < - 1.0", false), ("2 >= + 1.0", true),
+                ("if 1 > -1.0 then 2 else 3", 2.0),
+            )
+            @test BM.eval_AST(only(PC.parse_one(expr, complete_expression))) == expected
+        end
+        for (expr, count) in (
+                ("1<2", 1), ("1< 2", 1), ("1< 2 and 3< 4 and 5< 6", 108),
+            )
+            @test length(collect(PC.parse_all_nocache(expr, complete_expression))) == count
+        end
+    end
+
     @testset "Whitespace in unsigned comparisons" begin
         complete_expression = BM.expression + PC.Eos()
         compact = collect(PC.parse_all_nocache("1<2", complete_expression))
