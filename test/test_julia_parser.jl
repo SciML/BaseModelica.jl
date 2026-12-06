@@ -15,6 +15,35 @@ PC = BM.ParserCombinator
         unary_minus_test = only(PC.parse_one("-5", BM.arithmetic_expression))
         @test unary_minus_test isa BM.BaseModelicaUnaryMinus
         @test BM.eval_AST(unary_minus_test) == -5.0
+
+        complete_arithmetic = BM.arithmetic_expression + PC.Eos()
+        for (expr, expected) in (
+                ("-5 - 3", -8.0), ("-2*3 + 10", 4.0), ("-2^2 + 1", -3.0),
+                ("+2 - 3 + 4", 3.0), ("-1 + 2 - 3", -2.0),
+            )
+            @test BM.eval_AST(only(PC.parse_one(expr, complete_arithmetic))) == expected
+        end
+    end
+
+    @testset "Whitespace in unsigned comparisons" begin
+        complete_expression = BM.expression + PC.Eos()
+        compact = collect(PC.parse_all_nocache("1<2", complete_expression))
+        spaced = collect(PC.parse_all_nocache("1< 2", complete_expression))
+        @test !isempty(compact)
+        @test length(spaced) == length(compact)
+        @test all(result -> BM.eval_AST(only(result)) === true, spaced)
+    end
+
+    @testset "Leading Unary Minus In Equation" begin
+        unary_path = joinpath(
+            dirname(dirname(pathof(BM))), "test", "testfiles", "UnaryMinusLeading.bmo"
+        )
+        unary_system = parse_basemodelica(unary_path, parser = :julia)
+        dv_eq = only(filter(eq -> isequal(eq.lhs, BM.D(unary_system.v)), equations(unary_system)))
+        rhs_val = ModelingToolkit.substitute(
+            dv_eq.rhs, Dict(unary_system.x => 2.0, unary_system.v => 3.0)
+        )
+        @test ModelingToolkit.Symbolics.value(rhs_val) ≈ -2.3
     end
 
     @testset "Annotation Parsing" begin
