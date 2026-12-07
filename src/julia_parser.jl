@@ -443,7 +443,7 @@ spc = Drop(Star(Space()))
         E"end"
     factor = primary + spc + ((e"^" | e".^") + spc + primary)[0:1] |> create_factor
     term = factor + spc + Star(mul_operator + spc + factor) |> create_term
-    arithmetic_expression = add_operator[0:1] + spc + term + spc +
+    arithmetic_expression = spc + (add_operator + spc)[0:1] + term + spc +
         Star(add_operator + spc + term) |> create_arithmetic_expression
 
     subscript = (E":" > BMColon) | expression
