@@ -106,6 +106,11 @@ function_map = Dict(
     # ── Assertion and termination (Spec 8.3.7-8.3.8) ─────────────────────────
     :assert => x -> nothing,
     :terminate => x -> nothing,
+
+    # -- Clocked Variables --
+    :sample => x -> ModelingToolkit.Sample(x...),
+    :hold => x -> ModelingToolkit.Hold(x...),
+    :Clock => x -> ModelingToolkit.Clock(x...),
 )
 
 # holds variables, populated by evaluating component_clause
@@ -127,3 +132,6 @@ enum_map = Dict{String, Dict{Symbol, Int}}()
 
 # threshold times extracted from if-equations with `time < constant` conditions
 tstops_collection = Set{Float64}()
+
+# holds named clocks for clocked partitions, populated during partition evaluation
+clock_map = Dict{Symbol, Any}()
