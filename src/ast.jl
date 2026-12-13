@@ -24,7 +24,7 @@ end
     BaseModelicaTypeSpecifier(type)
     BaseModelicaTypePrefix(final_flag, dpc, io)
     BaseModelicaDeclaration(ident, array_subs, modification)
-    BaseModelicaComponentDeclaration(declaration, comment)
+    BaseModelicaComponentDeclaration(declaration, comment, annotation)
     BaseModelicaComponentClause(type_prefix, type_specifier, component_list)
     BaseModelicaComponentReference(ref_list)
     BaseModelicaParameterEquation(component_reference, expression, comment)
@@ -42,6 +42,9 @@ end
     BaseModelicaClassDefinition(class_type, class)
     BaseModelicaEnumeration(name, values)  # name: String, values: Vector{String}
 end
+
+BaseModelicaComponentDeclaration(declaration, comment) =
+    BaseModelicaComponentDeclaration(declaration, comment, nothing)
 
 @data BaseModelicaExpr <: BaseModelicaASTNode begin
     # these are basically just tokens...

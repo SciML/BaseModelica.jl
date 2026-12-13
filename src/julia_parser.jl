@@ -361,7 +361,7 @@ spc = Drop(Star(Space()))
     declaration = IDENT & array_subscripts[0:1] & modification[0:1] >
         BaseModelicaDeclaration
     comment = Delayed()
-    component_declaration = declaration + spc + comment > BaseModelicaComponentDeclaration
+    component_declaration = Delayed()
     global_constant = e"constant" + type_specifier + array_subscripts[0:1] + declaration +
         comment
     component_list = (
@@ -451,7 +451,13 @@ spc = Drop(Star(Space()))
         BaseModelicaArraySubscripts
     annotation_comment = E"annotation" + class_modification |>
         (args -> BaseModelicaAnnotation(wrap_annotation_content(args)))
-    comment.matcher = (string_comment + annotation_comment[0:1]) |> (x -> x[end])
+    comment.matcher = (string_comment + annotation_comment[0:1]) |>
+        (
+        x -> length(x) == 1 ? x[1] :
+            BaseModelicaString(join([string(elem) for elem in x], " "))
+    )
+    component_declaration.matcher = declaration + spc + string_comment +
+        annotation_comment[0:1] > BaseModelicaComponentDeclaration
 
     enumeration_literal = IDENT + comment
     enum_list = enumeration_literal + Star(E"," + spc + enumeration_literal)
