@@ -69,13 +69,19 @@ function create_term(input_list)
 end
 
 function create_arithmetic_expression(input_list)
-    # Handle unary minus case - if first element is a minus operator
-    if length(input_list) >= 2 && input_list[1] isa BMSubtract
-        return BaseModelicaUnaryMinus(input_list[2])
+    start = 1
+    left_el = input_list[1]
+    if length(input_list) >= 2 && input_list[1] isa Union{BMAdd, BMElementWiseAdd}
+        left_el = input_list[2]
+        start = 2
+    elseif length(input_list) >= 2 &&
+            input_list[1] isa Union{BMSubtract, BMElementWiseSubtract}
+        left_el = BaseModelicaUnaryMinus(input_list[2])
+        start = 2
     end
 
-    left_el = input_list[1]
-    for (i, element) in enumerate(input_list)
+    for i in start:length(input_list)
+        element = input_list[i]
         left_el = @match element begin
             ::BMAdd => BaseModelicaSum(left_el, input_list[i + 1]) #make a sum between the previous item and next item
             ::BMElementWiseAdd => BaseModelicaElementWiseSum(left_el, input_list[i + 1])
@@ -437,7 +443,7 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
         E"end"
     factor = primary + spc + ((e"^" | e".^") + spc + primary)[0:1] |> create_factor
     term = factor + spc + Star(mul_operator + spc + factor) |> create_term
-    arithmetic_expression = add_operator[0:1] + spc + term + spc +
+    arithmetic_expression = spc + (add_operator + spc)[0:1] + term + spc +
         Star(add_operator + spc + term) |> create_arithmetic_expression
 
     subscript = (spc + E":" + spc > BMColon) | expression
