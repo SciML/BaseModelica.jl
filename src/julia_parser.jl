@@ -613,10 +613,11 @@ spc = Drop(Star(Space()))
         Star(statement + E";") + NL +
         E"end while"
 
-    when_equation = (E"when" > BMWhen) + spc + expression + spc + (E"then" > BMThen) + spc +
+    when_condition = spc + expression_no_decoration + Drop(decoration[0:1])
+    when_equation = (E"when" > BMWhen) + spc + when_condition + spc + (E"then" > BMThen) + spc +
         Star(equation + E";" + spc) + spc +
         Star(
-        (E"elsewhen" > BMWhen) + spc + expression + spc +
+        (E"elsewhen" > BMWhen) + spc + when_condition + spc +
             (E"then" > BMThen) + spc +
             Star(equation + E";")
     ) + spc +
