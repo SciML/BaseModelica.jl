@@ -424,9 +424,16 @@ end
 function visit_componentDeclaration(visitor::ASTBuilderVisitor, ctx::Py)
     # componentDeclaration: declaration comment
     decl = visit_declaration(visitor, ctx.declaration())
-    comment_text = visit_comment(visitor, ctx.comment())
+    comment_ctx = ctx.comment()
+    if is_null(comment_ctx)
+        return BaseModelicaComponentDeclaration(decl, "", nothing)
+    end
+    comment_text = visit_stringComment(visitor, comment_ctx.stringComment())
+    annotation_ctx = comment_ctx.annotationComment()
+    annotation = is_null(annotation_ctx) ? nothing :
+        visit_annotationComment(visitor, annotation_ctx)
 
-    return BaseModelicaComponentDeclaration(decl, comment_text)
+    return BaseModelicaComponentDeclaration(decl, comment_text, annotation)
 end
 
 function visit_declaration(visitor::ASTBuilderVisitor, ctx::Py)
