@@ -536,6 +536,7 @@ function eval_AST(
     # whenever `p` or `q` change, and cannot be set itself. A parameter marked
     # `Evaluate = true` was evaluated at translation, so its value is resolved to a number.
     for name in (live_bindings ? evaluated_parameter_names : declared_names)
+        haskey(variable_map, name) || continue
         sym = variable_map[name]
         haskey(parameter_val_map, sym) || continue
         value = resolve_value(parameter_val_map[sym], parameter_val_map)
