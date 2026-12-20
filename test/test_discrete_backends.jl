@@ -76,11 +76,13 @@ end
 
 @testset "Discrete backend interface" begin
     @testset "Iteration callbacks require Boolean conditions" begin
-        path = write_model("""
-            Real 'x'(start = 0.0, fixed = true);
-          equation
-            der('x') = 1.0;
-        """)
+        path = write_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+              equation
+                der('x') = 1.0;
+            """
+        )
         for condition in ([0.5], 0.1)
             err = try
                 parse_basemodelica(path; discrete_backend = IterationClockBackend(condition))

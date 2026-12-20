@@ -35,8 +35,10 @@ end
         )
         # MTK appends the retained algebraic equation to the affect. Its implicit
         # solve inherits problem-level saveat despite having tspan = (t, t).
-        @test solve(create_odeproblem(path; parser), Rodas5P();
-            reltol = 1.0e-9, abstol = 1.0e-11).retcode == ReturnCode.Success
+        @test solve(
+            create_odeproblem(path; parser), Rodas5P();
+            reltol = 1.0e-9, abstol = 1.0e-11
+        ).retcode == ReturnCode.Success
         prob = create_odeproblem(path; parser, saveat = Float64[])
         sol = solve(prob, Rodas5P(); saveat = 0.1, reltol = 1.0e-9, abstol = 1.0e-11)
         @test sol.retcode == ReturnCode.Success
@@ -97,9 +99,9 @@ end
         # floor(x/0.25) > count model count must be 1 at 0.3 and 3 at 0.9;
         # a root of floor(x/0.25) - count silently misses these events.
         for expression in (
-                "floor('x'/0.25)", "integer('x'/0.25)", "ceil('x'/0.25)",
-                "div('x', 0.25)", "mod('x', 0.25)", "rem('x', 0.25)",
-            ), count in ("'count'", "pre('count')")
+                    "floor('x'/0.25)", "integer('x'/0.25)", "ceil('x'/0.25)",
+                    "div('x', 0.25)", "mod('x', 0.25)", "rem('x', 0.25)",
+                ), count in ("'count'", "pre('count')")
             path = regression_model(
                 """
                     Real 'x'(start = 0.0, fixed = true);
@@ -487,10 +489,12 @@ end
 @testset "Event iteration callback count is independent of when count" begin
     for n in (2, 10, 25)
         declarations = join(["discrete Real 'd$i'(start = 0.0);" for i in 1:n], "\n")
-        whens = join([
-            "when 'x' > $(i / (n + 1)) then 'd$i' = pre('d$i') + 1.0; end when;"
-                for i in 1:n
-        ], "\n")
+        whens = join(
+            [
+                "when 'x' > $(i / (n + 1)) then 'd$i' = pre('d$i') + 1.0; end when;"
+                    for i in 1:n
+            ], "\n"
+        )
         path = regression_model(
             "Real 'x'(start = 0.0, fixed = true);\n$declarations\nequation\nder('x') = 1.0;\n$whens"
         )

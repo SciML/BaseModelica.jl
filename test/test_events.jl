@@ -119,12 +119,12 @@ end
 
     @testset "assert in an initial algorithm ($parser)" for parser in (:julia, :antlr)
         failure(f) =
-            try
-                f()
-                ""
-            catch e
-                sprint(showerror, e)
-            end
+        try
+            f()
+            ""
+        catch e
+            sprint(showerror, e)
+        end
         sys = parse_basemodelica(testfile("InitialAssert"); parser)
         prob = ODEProblem(sys, [], (0.0, 1.0))
         # All assertions hold: no warning, and the assignment between them still applies

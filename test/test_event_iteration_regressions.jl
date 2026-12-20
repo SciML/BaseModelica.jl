@@ -5,13 +5,15 @@ using OrdinaryDiffEq
 
 function iteration_model(body)
     path = tempname() * ".bmo"
-    write(path, """//! base 0.1.0
-    package 'Iteration'
-      model 'Iteration'
-    $body
-      end 'Iteration';
-    end 'Iteration';
-    """)
+    write(
+        path, """//! base 0.1.0
+        package 'Iteration'
+          model 'Iteration'
+        $body
+          end 'Iteration';
+        end 'Iteration';
+        """
+    )
     return path
 end
 
@@ -22,33 +24,37 @@ end
                 discrete Real 'T'(start = 0.25);
                 discrete Real 'n'(start = 0.0);
             """, """
-                when time >= pre('T') then
-                  'T' = pre('T') + 0.25;
-                  'n' = pre('n') + 1.0;
-                end when;
-            """
+                    when time >= pre('T') then
+                      'T' = pre('T') + 0.25;
+                      'n' = pre('n') + 1.0;
+                    end when;
+                """
         elseif pattern in (:P3d, :sample_pre)
             "discrete Real 'k'(start = 0.0);", """
-                when sample(0, 0.3) then 'k' = pre('k') + 1.0; end when;
-            """
+                    when sample(0, 0.3) then 'k' = pre('k') + 1.0; end when;
+                """
         else
             thresholds = pattern === :P3c ? (0.75,) : (0.75, 1.25, 2.25)
             join(["discrete Real 'k$i'(start = 0.0);" for i in eachindex(thresholds)], "\n"),
-                join([
-                "when 'x' > $threshold then 'k$i' = pre('k$i') + 1.0; end when;"
-                    for (i, threshold) in enumerate(thresholds)
-            ], "\n")
+                join(
+                    [
+                        "when 'x' > $threshold then 'k$i' = pre('k$i') + 1.0; end when;"
+                        for (i, threshold) in enumerate(thresholds)
+                    ], "\n"
+                )
         end
         counter = pattern === :P3d ? "'c'" : "pre('c')"
-        path = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            discrete Real 'c'(start = 0.0);
-            $declarations
-          equation
-            der('x') = 1.0;
-            $other_events
-            when 'x' > $counter + 0.5 then 'c' = pre('c') + 1.0; end when;
-        """)
+        path = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                discrete Real 'c'(start = 0.0);
+                $declarations
+              equation
+                der('x') = 1.0;
+                $other_events
+                when 'x' > $counter + 0.5 then 'c' = pre('c') + 1.0; end when;
+            """
+        )
         sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
         sol = solve(ODEProblem(sys, [], (0.0, 3.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success
@@ -75,13 +81,15 @@ end
 end
 
 @testset "Root timing for accepted continuous pre conditions ($parser)" for parser in (:julia, :antlr)
-    path = iteration_model("""
-        Real 'x'(start = 0.0, fixed = true);
-        discrete Real 'tf'(start = 0.0);
-      equation
-        der('x') = 1.0;
-        when pre('x') > 0.5 then 'tf' = time; end when;
-    """)
+    path = iteration_model(
+        """
+            Real 'x'(start = 0.0, fixed = true);
+            discrete Real 'tf'(start = 0.0);
+          equation
+            der('x') = 1.0;
+            when pre('x') > 0.5 then 'tf' = time; end when;
+        """
+    )
     # Compatibility extension: §3.7.5/§3.8.4 only permit pre(continuous x)
     # in a when *body*. For this accepted condition we use pre(x) = x between
     # events, so the only crossing is at 0.5, independent of accepted steps.
@@ -98,30 +106,34 @@ end
     @testset "$form" for form in (:expression, :equation)
         use = form === :expression ? "'y' = if 'on' then 1.0 else 0.0;" :
             "if 'on' then 'y' = 1.0; else 'y' = 0.0; end if;"
-        path = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            Real 'y';
-            Boolean 'on'(start = false);
-          equation
-            der('x') = 1.0;
-            when 'x' > 0.5 then 'on' = true; end when;
-            $use
-        """)
+        path = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                Real 'y';
+                Boolean 'on'(start = false);
+              equation
+                der('x') = 1.0;
+                when 'x' > 0.5 then 'on' = true; end when;
+                $use
+            """
+        )
         # P15 is valid Modelica: y should be 0 before 0.5, then 1 (§3.6.5).
         # Until when-assigned Booleans support this use, diagnose it explicitly.
         @test_throws BaseModelica.UnsupportedFeatureError parse_basemodelica(path; parser)
 
         # Equation-defined Booleans already support both forms. They must keep
         # the specified values when the condition validation is extended.
-        supported = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            Real 'y';
-            Boolean 'on';
-          equation
-            der('x') = 1.0;
-            'on' = 'x' > 0.5;
-            $use
-        """)
+        supported = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                Real 'y';
+                Boolean 'on';
+              equation
+                der('x') = 1.0;
+                'on' = 'x' > 0.5;
+                $use
+            """
+        )
         sys = parse_basemodelica(supported; parser)
         sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success
@@ -132,17 +144,19 @@ end
 
 @testset "Unknowns read through pre in conditions ($parser)" for parser in (:julia, :antlr)
     @testset "Q30: change of an equation-defined Integer" begin
-        path = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            discrete Real 'c'(start = 0.0);
-            Integer 'n';
-            discrete Integer 'k'(start = 0);
-          equation
-            der('x') = 1.0;
-            'n' = if 'c' > 0.5 then 1 else 0;
-            when 'x' > 0.5 then 'c' = 1.0; end when;
-            when 'n' <> pre('n') then 'k' = pre('k') + 1; end when;
-        """)
+        path = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                discrete Real 'c'(start = 0.0);
+                Integer 'n';
+                discrete Integer 'k'(start = 0);
+              equation
+                der('x') = 1.0;
+                'n' = if 'c' > 0.5 then 1 else 0;
+                when 'x' > 0.5 then 'c' = 1.0; end when;
+                when 'n' <> pre('n') then 'k' = pre('k') + 1; end when;
+            """
+        )
         sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
         sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success
@@ -153,17 +167,19 @@ end
     end
 
     @testset "Q25: pre of an algebraic discrete-time Real" begin
-        path = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            discrete Real 'c'(start = 0.0);
-            Real 'y';
-            discrete Real 'd'(start = 0.0);
-          equation
-            der('x') = 1.0;
-            'y' = 2.0 * 'c';
-            when 'x' > 0.5 then 'c' = pre('c') + 1.0; end when;
-            when pre('y') > 1.0 then 'd' = time; end when;
-        """)
+        path = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                discrete Real 'c'(start = 0.0);
+                Real 'y';
+                discrete Real 'd'(start = 0.0);
+              equation
+                der('x') = 1.0;
+                'y' = 2.0 * 'c';
+                when 'x' > 0.5 then 'c' = pre('c') + 1.0; end when;
+                when pre('y') > 1.0 then 'd' = time; end when;
+            """
+        )
         sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
         sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success
@@ -179,16 +195,18 @@ end
     # outside §3.7.5/§3.8.4. Use pre(v) = v between events and advance condition
     # snapshots in §8.6's iteration, including after a body changes the argument.
     @testset "Q19: pre of a reinitialized state" begin
-        path = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            discrete Integer 'n'(start = 0);
-          equation
-            der('x') = 1.0;
-            when pre('x') > 0.5 then
-              reinit('x', 0.0);
-              'n' = pre('n') + 1;
-            end when;
-        """)
+        path = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                discrete Integer 'n'(start = 0);
+              equation
+                der('x') = 1.0;
+                when pre('x') > 0.5 then
+                  reinit('x', 0.0);
+                  'n' = pre('n') + 1;
+                end when;
+            """
+        )
         sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
         sol = solve(ODEProblem(sys, [], (0.0, 3.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success
@@ -197,15 +215,17 @@ end
     end
 
     @testset "Q20: pre of an algebraic continuous Real" begin
-        path = iteration_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            Real 'y';
-            discrete Real 'c'(start = 0.0);
-          equation
-            der('x') = 1.0;
-            'y' = 'x' + 'c';
-            when pre('y') > 1.0 then 'c' = pre('c') - 1.0; end when;
-        """)
+        path = iteration_model(
+            """
+                Real 'x'(start = 0.0, fixed = true);
+                Real 'y';
+                discrete Real 'c'(start = 0.0);
+              equation
+                der('x') = 1.0;
+                'y' = 'x' + 'c';
+                when pre('y') > 1.0 then 'c' = pre('c') - 1.0; end when;
+            """
+        )
         sys = parse_basemodelica(path; parser, discrete_backend = :mtk)
         sol = solve(ODEProblem(sys, [], (0.0, 3.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success

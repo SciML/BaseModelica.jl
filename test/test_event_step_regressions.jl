@@ -1040,19 +1040,23 @@ end
 
 @testset "Round 20 relation Boolean affect inputs" begin
     @testset "When body at a shared Boolean root ($parser)" for parser in (:julia, :antlr)
-        sys = parse_basemodelica(step_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            Boolean 'off'(start = false);
-            discrete Real 'current'(start = -1.0);
-            discrete Real 'previous'(start = -1.0);
-          equation
-            der('x') = 1.0;
-            'off' = 'x' > 0.5;
-            when 'x' > 0.5 then
-              'current' = if 'off' then 1.0 else 0.0;
-              'previous' = if pre('off') then 1.0 else 0.0;
-            end when;
-            """); parser)
+        sys = parse_basemodelica(
+            step_model(
+                """
+                  Real 'x'(start = 0.0, fixed = true);
+                  Boolean 'off'(start = false);
+                  discrete Real 'current'(start = -1.0);
+                  discrete Real 'previous'(start = -1.0);
+                equation
+                  der('x') = 1.0;
+                  'off' = 'x' > 0.5;
+                  when 'x' > 0.5 then
+                    'current' = if 'off' then 1.0 else 0.0;
+                    'previous' = if pre('off') then 1.0 else 0.0;
+                  end when;
+                  """
+            ); parser
+        )
         prob = ODEProblem(sys, [], (0.0, 1.0))
         for alg in (Rodas5P(), FBDF(), nothing)
             sol = isnothing(alg) ? solve(prob; dtmax = 0.01) : solve(prob, alg; dtmax = 0.01)
@@ -1063,19 +1067,23 @@ end
     end
 
     @testset "When body reads a relation Boolean ($parser)" for parser in (:julia, :antlr)
-        sys = parse_basemodelica(step_model("""
-            Real 'x'(start = 0.0, fixed = true);
-            Boolean 'off'(start = false);
-            discrete Real 'k'(start = 0.0);
-            discrete Real 'old'(start = 0.0);
-          equation
-            der('x') = 1.0;
-            'off' = sin(6.283185307179586 * time + 0.3) < 0.0;
-            when sample(0.0, 0.25) then
-              'k' = pre('k') + (if 'off' then 1.0 else 0.0);
-              'old' = pre('old') + (if pre('off') then 1.0 else 0.0);
-            end when;
-            """); parser)
+        sys = parse_basemodelica(
+            step_model(
+                """
+                  Real 'x'(start = 0.0, fixed = true);
+                  Boolean 'off'(start = false);
+                  discrete Real 'k'(start = 0.0);
+                  discrete Real 'old'(start = 0.0);
+                equation
+                  der('x') = 1.0;
+                  'off' = sin(6.283185307179586 * time + 0.3) < 0.0;
+                  when sample(0.0, 0.25) then
+                    'k' = pre('k') + (if 'off' then 1.0 else 0.0);
+                    'old' = pre('old') + (if pre('off') then 1.0 else 0.0);
+                  end when;
+                  """
+            ); parser
+        )
         prob = ODEProblem(sys, [], (0.0, 2.1))
         for alg in (Rodas5P(), FBDF(), nothing)
             sol = isnothing(alg) ? solve(prob; dtmax = 0.01) : solve(prob, alg; dtmax = 0.01)
@@ -1096,22 +1104,26 @@ end
     )
     @test reference.retcode == ReturnCode.Success
     grid = 0.0:0.01:stop
-    rising = [grid[i] for i in 2:length(grid) if reference(grid[i-1]) <= 0.2 < reference(grid[i])]
+    rising = [grid[i] for i in 2:length(grid) if reference(grid[i - 1]) <= 0.2 < reference(grid[i])]
     @test length(rising) == 4
     @testset "Algebraic rectifier plus when ($parser)" for parser in (:julia, :antlr)
-        sys = parse_basemodelica(step_model("""
-            Real 'v'(start = 0.0, fixed = true);
-            Real 'i'(start = 0.0); Real 's'(start = 0.0); Real 'vd'(start = 0.0);
-            Boolean 'off'(start = true);
-            discrete Real 'k'(start = 0.0);
-          equation
-            der('v') = 'i' - 'v';
-            sin(time) = 'vd' + 'i' + 'v';
-            'vd' = if 'off' then 's' else 0.0;
-            'i' = if 'off' then 0.0 else 's';
-            'off' = 's' < 0.0;
-            when 'v' > 0.2 then 'k' = pre('k') + 1.0; end when;
-            """); parser)
+        sys = parse_basemodelica(
+            step_model(
+                """
+                  Real 'v'(start = 0.0, fixed = true);
+                  Real 'i'(start = 0.0); Real 's'(start = 0.0); Real 'vd'(start = 0.0);
+                  Boolean 'off'(start = true);
+                  discrete Real 'k'(start = 0.0);
+                equation
+                  der('v') = 'i' - 'v';
+                  sin(time) = 'vd' + 'i' + 'v';
+                  'vd' = if 'off' then 's' else 0.0;
+                  'i' = if 'off' then 0.0 else 's';
+                  'off' = 's' < 0.0;
+                  when 'v' > 0.2 then 'k' = pre('k') + 1.0; end when;
+                  """
+            ); parser
+        )
         prob = ODEProblem(sys, [], (0.0, stop))
         @test !isone(prob.f.mass_matrix)
         for alg in (Rodas5P(), FBDF(), nothing)
@@ -1138,16 +1150,16 @@ end
         definition = dependency === :real_alias ? "'r' = 2.0 * 'c'; 'b' = 'r' > 0.5;" :
             dependency === :boolean_alias ? "'source' = 'c' > 0.5; 'b' = 'source';" : "'b' = 'c' > 0.5;"
         body = """
-            Real 'x'(start = 0.0, fixed = true);
-            discrete Real 'c'(start = 0.0); discrete Real 'd'(start = -1.0);
-            Boolean 'b'(start = false); $extra
-          equation
-            der('x') = 1.0; $definition
-            when 'x' > 0.5 then
-              'c' = 1.0;
-              'd' = if 'b' then 10.0 else 20.0;
-            end when;
-            """
+          Real 'x'(start = 0.0, fixed = true);
+          discrete Real 'c'(start = 0.0); discrete Real 'd'(start = -1.0);
+          Boolean 'b'(start = false); $extra
+        equation
+          der('x') = 1.0; $definition
+          when 'x' > 0.5 then
+            'c' = 1.0;
+            'd' = if 'b' then 10.0 else 20.0;
+          end when;
+          """
         err = try
             parse_basemodelica(step_model(body); parser)
             nothing
@@ -1171,16 +1183,20 @@ end
         equations = dependency === :continuous_alias ?
             "'r' = 2.0 * 'x'; 'b' = 'r' > 1.0; 'q' = 'c' - 'r';" :
             "'b' = 'x' > 0.5; 'q' = 'c' + (if 'b' then 2.0 else 0.0);"
-        sys = parse_basemodelica(step_model("""
-            Real 'x'(start = 0.0, fixed = true); Real 'q'; $extra
-            Boolean 'b'(start = false);
-            discrete Real 'c'(start = 0.0); discrete Real 'd'(start = -1.0);
-          equation
-            der('x') = 1.0; $equations
-            when 'x' > 0.75 then
-              'c' = 1.0; 'd' = if 'b' then 10.0 else 20.0;
-            end when;
-            """); parser)
+        sys = parse_basemodelica(
+            step_model(
+                """
+                  Real 'x'(start = 0.0, fixed = true); Real 'q'; $extra
+                  Boolean 'b'(start = false);
+                  discrete Real 'c'(start = 0.0); discrete Real 'd'(start = -1.0);
+                equation
+                  der('x') = 1.0; $equations
+                  when 'x' > 0.75 then
+                    'c' = 1.0; 'd' = if 'b' then 10.0 else 20.0;
+                  end when;
+                  """
+            ); parser
+        )
         sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Rodas5P(); dtmax = 0.01)
         @test sol.retcode == ReturnCode.Success
         @test sol(1.0; idxs = sys.c) == 1.0
