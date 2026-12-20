@@ -192,10 +192,10 @@ function (update::RelationBooleanUpdate)(modified, observed, ctx, integ)
             value = substitutions[atom]
             knowledge[atom] = undetermined[i] ? (false, false) : (value, !value)
         end
-        next = Bool[begin
+        next = map(enumerate(update.definitions)) do (k, d)
             yes, no = boolean_knowledge(d, knowledge)
-            yes ? true : no ? false : current[k]
-        end for (k, d) in enumerate(update.definitions)]
+            return yes ? true : no ? false : current[k]
+        end
         next == current && break
         current = next
     end
