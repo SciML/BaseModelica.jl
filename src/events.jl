@@ -725,7 +725,7 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
             slot = Symbol(:tick_, i)
             last_tick = modified[slot]
             k = !select.initialize && isfinite(last_tick) ? last_tick + 1 :
-                max(0.0, floor((time - start) / interval))
+                max(0.0, ceil((time - start) / interval))
             due = time >= start + k * interval
             active[i] |= due
             tick_slot = findfirst(==(slot), keys(modified))
