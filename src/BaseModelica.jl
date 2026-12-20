@@ -237,7 +237,8 @@ experiment_settings(sys) = SymbolicUtils.getmetadata(sys, ExperimentAnnotation, 
 
 """
     create_odeproblem(filename::AbstractString; parser::Symbol = :antlr, u0 = [],
-                      discrete_backend = :auto, simplify = true, arrays = :scalarize, kwargs...)
+                      discrete_backend = :auto, simplify = true, live_bindings = false,
+                      arrays = :scalarize, kwargs...)
 
 Parse a BaseModelica source file and create an ODE problem with experiment settings.
 
@@ -260,6 +261,8 @@ The time instants at which if-conditions such as `time < startTime` switch are s
 - `parser::Symbol = :antlr`: Parsing backend, either `:antlr` or `:julia`.
 - `arrays = :scalarize`: Array representation; see [`parse_basemodelica`](@ref).
 - `discrete_backend = :auto`: See [`parse_basemodelica`](@ref).
+- `live_bindings = false`: Keep dependent parameters independently overridable; see
+  [`parse_basemodelica`](@ref) for opt-in symbolic bindings.
 - `simplify = true`: How the system is simplified before building the problem: `true` for
   the default `mtkcompile`, or a function such as `DyadInterface.simplify_model`.
 - `kwargs...`: Keyword arguments forwarded to `SciMLBase.ODEProblem`. `reltol`, `saveat` and

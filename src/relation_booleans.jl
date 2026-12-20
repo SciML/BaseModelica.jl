@@ -93,7 +93,7 @@ relation_value_after(atom, sign) = (SymbolicUtils.operation(atom) in (>, >=)) ==
 
 # Compare the crossing with the operands' own scale, without an absolute floor
 # that would permanently freeze small-valued relations. A zero scale keeps an
-# exact zero crossing undetermined; no division or nonzero floor is needed.
+# exact zero crossing determined unless just crossed; no nonzero floor is needed.
 const ROOT_TOLERANCE = 1.0e-9
 
 function crossing_scale(atom)
@@ -110,7 +110,7 @@ function relation_undetermined(distance, scale, just_crossed)
     distance = Symbolics.unwrap(distance)
     scale = Symbolics.unwrap(scale)
     just_crossed = Symbolics.unwrap(just_crossed)
-    return (distance <= ROOT_TOLERANCE * scale) |
+    return (distance < ROOT_TOLERANCE * scale) |
         (just_crossed & (distance <= ROOT_TOLERANCE * max(1, scale)))
 end
 

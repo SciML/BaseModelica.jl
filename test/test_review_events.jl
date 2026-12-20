@@ -6,6 +6,41 @@ function review_model(body)
     return path
 end
 
+@testset "Exactly zero relation guards ($parser, $lowered, $expression)" for
+        parser in (:julia, :antlr), lowered in (false, true),
+        (expression, changes_threshold, before, after) in (
+            ("'x' > 0.5 and 'z' >= 0.0", false, false, true),
+            ("'x' > 0.5 or 'z' < 0.0", false, false, true),
+            ("not ('x' <= 0.5 or 'z' < 0.0)", false, false, true),
+            ("'x' > 0.25 and 'z' >= 'threshold'", true, false, true),
+            ("'x' <= 0.25 or 'z' < 'threshold'", true, true, false),
+            ("not ('x' <= 0.25 or 'z' < 'threshold')", true, false, true),
+        )
+    # Keep each model small: the Julia parser explores declaration ambiguities.
+    path = review_model("""
+      Real 'x'(start = 0.0, fixed = true);
+      Real 'z'(start = 0.0, fixed = true);
+      $(changes_threshold ? "discrete Real 'threshold'(start = 1.0, fixed = true);" : "")
+      Boolean 'b';
+      $(lowered ? "Real 'y';" : "")
+    equation
+      der('x') = 1.0;
+      der('z') = 0.0;
+      'b' = $expression;
+      $(lowered ? "'y' = if $expression then 1.0 else 0.0;" : "")
+      $(changes_threshold ? "when 'x' > 0.5 then 'threshold' = 0.0; end when;" : "")
+    """)
+    sys = parse_basemodelica(path; parser)
+    sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5(); dtmax = 0.1)
+    @test sol.retcode == ReturnCode.Success
+    @test sol(0.2; idxs = sys.b) == before
+    @test sol(0.8; idxs = sys.b) == after
+    if lowered
+        @test sol(0.2; idxs = sys.y) == before
+        @test sol(0.8; idxs = sys.y) == after
+    end
+end
+
 @testset "Small relation guards after a discrete change ($parser)" for parser in (:julia, :antlr)
     path = review_model("""
       Real 'x'(start = 0.0, fixed = true);
