@@ -61,10 +61,13 @@ end
     """)
     sys = parse_basemodelica(path; parser)
     prob = ODEProblem(sys, [], (0.0, 0.35))
-    for (start, count) in ((0.0, 4), (0.05, 3), (0.3, 4), (2.3, 4), (0.35, 3))
+    for (start, stop, count) in (
+            (0.0, 0.35, 4), (0.05, 0.36, 3), (0.3, 0.65, 4),
+            (2.3, 2.65, 4), (0.35, 0.66, 3),
+        )
         # Exercise normal adaptive stepping and remade time spans, including
         # starts on decimal ticks and starts strictly between ticks.
-        sol = solve(remake(prob; tspan = (start, start + 0.35)), Tsit5())
+        sol = solve(remake(prob; tspan = (start, stop)), Tsit5())
         @test sol.retcode == ReturnCode.Success
         @test last(sol.ps[sys.n]) == count
     end
