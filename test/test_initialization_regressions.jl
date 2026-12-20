@@ -42,8 +42,8 @@ end
         sys = parse_basemodelica(path; parser, arrays)
         sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
         @test sol.retcode == ReturnCode.Success
-        # Upstream MTK ignores this guess when the compiled system keeps k.
-        @test_broken sol(0.0; idxs = sys.x) ≈ 1
+        # Retaining a tunable parameter must preserve the explicit start guess.
+        @test sol(0.0; idxs = sys.x) ≈ 1
         original = read(path, String)
         for workaround in (:fixed, :initial_equation)
             source = original
