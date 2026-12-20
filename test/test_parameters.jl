@@ -125,7 +125,7 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
                 )
         ]
         @test ModelingToolkit.getname.(ModelingToolkit.parameters(sys)) == declared
-        prob = create_odeproblem(testfile("ParameterBindings"); parser)
+        prob = create_odeproblem(testfile("ParameterBindings"); parser, live_bindings = true)
         csys = prob.f.sys
         @test prob.ps[csys.C] ≈ 1 / (2pi * 1.0 * 1000.0)            # C = 1/(2 pi fG R2)
         @test prob.ps[csys.var"c.C"] == prob.ps[csys.C]
