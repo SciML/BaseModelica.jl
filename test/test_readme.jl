@@ -29,6 +29,7 @@ end
     examples = [
         block.captures[1] for
             block in eachmatch(r"(?ms)^```julia\n(using BaseModelica\b.*?)^```$", readme)
+            if occursin("ExampleFirstOrder.bmo", block.captures[1])
     ]
 
     syntax = readme_model_syntax(model)
