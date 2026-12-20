@@ -1,3 +1,5 @@
 [default.extend-words]
 # Nd is the Modelica LimPID derivative-gain parameter name in the PID_Controller test fixture
 Nd = "Nd"
+# SymbolicIndexingInterface parameter setter used in the documentation.
+setp = "setp"
