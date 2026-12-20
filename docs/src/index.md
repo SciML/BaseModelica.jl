@@ -31,14 +31,16 @@ How declarations map to ModelingToolkit, and what `remake` can change afterwards
 |---|---|---|
 | `constant Real c = 9.81` | inlined: every reference becomes `9.81` | no; `c` is not in the system |
 | `parameter Real p = 2.0` | tunable parameter with initial value `2.0` | yes |
-| `parameter Real r = p*q` | parameter with binding `r = p*q` | no; recomputed from `p` and `q` |
+| `parameter Real r = p*q` | parameter initialized from `p*q` | yes |
 | `parameter Integer n = 3 annotation(Evaluate = true)` | non-tunable parameter | not reliably, see below |
 
 - **Constants** are inlined. ModelingToolkit's `@constants` only marks a parameter
   `tunable = false`, which `remake` can still change; a Modelica constant cannot change.
   The value of a constant is not available as `prob.ps[c]`. A constant whose value is not
   a number (no binding, say) stays a non-tunable parameter.
-- **Dependent bindings** become ModelingToolkit bindings, so
+- **Dependent parameters** are evaluated at import by default, so each can be overridden
+  independently by `remake`. Set `live_bindings = true` on `parse_basemodelica` or
+  `create_odeproblem` to use ModelingToolkit bindings instead. In that mode,
   `remake(prob; p = [sys.p => 5.0])` recomputes `r`, and so does every parameter bound to
   `r`. A bound parameter cannot be set itself: `remake(prob; p = [sys.r => 7.0])` throws.
   Bindings are listed by `ModelingToolkit.bound_parameters(sys)`, not by `parameters(sys)`.

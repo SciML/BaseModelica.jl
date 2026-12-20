@@ -51,6 +51,9 @@ Parse a BaseModelica source file into a ModelingToolkit system.
   [`register_discrete_backend!`](@ref); for example `:synchtoolkit` (clocked variables
   compiled by SynchToolkit.jl) is available after `using SynchToolkit`. `:auto` selects the
   registered backend that opted in to automatic selection, and `:mtk` if none did.
+- `live_bindings = false`: Keep dependent parameters independently overridable. Set to
+  `true` to recompute dependent bindings when their inputs change; bound parameters then
+  cannot be overridden directly.
 - `simplify = true`: `true` returns the system compiled by the backend's
   [`compile_system`](@ref) (`mtkcompile`, plus any compiler passes the backend needs).
   `false` returns the unsimplified system, for example to pass to

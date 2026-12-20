@@ -139,3 +139,46 @@ end
         @test sol(1.0; idxs = sys.x) ≈ exp(-2.0) rtol = 1.0e-5
     end
 end
+
+@testset "Branch assignments read their own locals ($parser)" for parser in (:julia, :antlr)
+    path = write_package("""
+      function 'f'
+        input Real 'x';
+        output Real 'y';
+        Real 'z';
+      algorithm
+        'z' := 0.0;
+        if 'x' > 0.0 then
+          'z' := 2.0;
+          'y' := 'z';
+        else
+          'z' := 3.0;
+          'y' := 'z';
+        end if;
+      end 'f';
+      model 'M'
+        Real 'x'(start = 1.0, fixed = true);
+        Real 'y';
+      equation
+        der('x') = -2.0;
+        'y' = 'f'('x');
+      end 'M';
+    """)
+    sys = parse_basemodelica(path; parser)
+    sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
+    @test sol(0.0; idxs = sys.y) == 2.0
+    @test sol(1.0; idxs = sys.y) == 3.0
+end
+
+@testset "Named function arguments are rejected ($parser)" for parser in (:julia, :antlr)
+    for args in ("k = 3.0", "1.0, k = 3.0")
+        path = write_package("""
+          model 'M'
+            Real 'x';
+          equation
+            'x' = 'f'($args);
+          end 'M';
+        """)
+        @test_throws BM.UnsupportedFeatureError parse_basemodelica(path; parser)
+    end
+end

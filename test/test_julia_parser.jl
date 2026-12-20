@@ -79,7 +79,12 @@ PC = BM.ParserCombinator
         )
         # A trailing `// comment` used to make the parser backtrack for minutes. Parse in a
         # subprocess so a regression fails the test instead of hanging the suite.
-        code = "using BaseModelica; BaseModelica.parse_file_julia(ARGS[1])"
+        code = """
+        using Test, BaseModelica, ModelingToolkit
+        comments_system = parse_basemodelica(ARGS[1]; parser = :julia)
+        @test comments_system isa System
+        @test length(unknowns(comments_system)) == 1
+        """
         proc = run(
             pipeline(
                 `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $code $comments_path`;
@@ -90,11 +95,8 @@ PC = BM.ParserCombinator
         finished = timedwait(() -> process_exited(proc), 300.0)
         finished === :ok || kill(proc)
         @test finished === :ok
+        wait(proc)
         @test success(proc)
-
-        comments_system = parse_basemodelica(comments_path, parser = :julia)
-        @test comments_system isa System
-        @test length(unknowns(comments_system)) == 1
     end
 
     @testset "Newton Cooling" begin

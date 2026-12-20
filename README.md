@@ -72,8 +72,8 @@ Base Modelica is as of yet only a proposal with no concrete specification, so th
   outputs of user functions (`output Real 'y'[size('u', 1)]`, element assignment).
 - `sample(start, interval)` with constant or parameter arguments; parameters are evaluated
   with their values at load.
-- Constants are inlined; parameters whose binding refers to other parameters become
-  ModelingToolkit bindings, recomputed by `remake`; `annotation(Evaluate = true)` parameters
+- Constants are inlined; dependent parameters are independently overridable by default. With
+  `live_bindings = true`, they become ModelingToolkit bindings recomputed by `remake`; `annotation(Evaluate = true)` parameters
   are not tunable. Loading warns about `Evaluate = true` parameters and about parameters
   nothing references, since changing them does not change the model. See the
   "Constants and parameters" section of the documentation.
@@ -137,15 +137,10 @@ This check is conservative: every discrete is treated as potentially changing, e
 if its assigning `when` cannot fire together with the reading `when`. These reads raise
 `UnsupportedFeatureError`; explicit `pre(b)` reads remain supported.
 
-For models that keep algebraic equations after simplification and have a `when` or
-other event, problem-level `saveat` (including an experiment `Interval`) can make
-`solve(create_odeproblem(file))` throw
-`ArgumentError: range step cannot be zero`. ModelingToolkit appends the parent system's
-algebraic equations to every affect, making it implicit. Upstream ModelingToolkitBase's
-`compile_implicit_affect` forwards the problem's `saveat` to an `ImplicitDiscreteProblem`
-with a zero-length time span. Disable the problem's annotation-derived output interval
-with `create_odeproblem(file; saveat = Float64[])`, then pass the interval as `saveat`
-to `solve` instead.
+`create_odeproblem` attaches output options after constructing the system callbacks,
+so implicit event affects do not inherit the experiment's output grid. Upstream
+ModelingToolkitBase still needs to filter save options when constructing zero-duration
+implicit-affect problems through other construction paths.
 
 ## Installation
 
