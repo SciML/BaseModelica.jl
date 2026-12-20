@@ -387,8 +387,7 @@ BM = BaseModelica
         for parser in (:julia, :antlr)
             @test parse_basemodelica(triac_path; parser, simplify = false) isa System
             sys = parse_basemodelica(triac_path; parser)
-            # MTK forwards problem-level saveat to an implicit affect with tspan = (t, t).
-            # Keep this broken expectation so an upstream fix becomes an unexpected pass.
+            # The default experiment grid must stay out of implicit affects.
             @test solve(create_odeproblem(triac_path; parser), Rodas5P();
                 reltol = 1.0e-8, abstol = 1.0e-10, dtmax = 5.0e-7).retcode == ReturnCode.Success
             # Disable the annotation's problem-level Interval; save only in the ODE solve.

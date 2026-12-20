@@ -146,32 +146,59 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
         using BaseModelica, ModelingToolkit
         files = joinpath.($(repr(joinpath(dirname(dirname(pathof(BM))), "test", "testfiles"))),
             ["ParameterBindings.bmo", "DependentBindings.bmo", "CauerLowPassAnalog.bmo"])
-        convert(f) = parse_basemodelica(f; parser = :julia, simplify = false, live_bindings = true)
-        canonical(sys) = sort([string(k, " => ", v) for (k, v) in ModelingToolkit.bindings(sys)])
-        reference = Dict(f => canonical(convert(f)) for f in files)
-        jobs = repeat(files, 8)
-        results = Vector{Any}(undef, length(jobs))
-        Threads.@threads for i in eachindex(jobs)
-            results[i] = try
-                canonical(convert(jobs[i])) == reference[jobs[i]]
+        function canonical(sys)
+            BM = BaseModelica.ModelingToolkitBase
+            return (;
+                equations = sort(string.(equations(sys))),
+                parameters = sort([string(ModelingToolkit.getname(p), " => ",
+                    BM.hasdefault(p) ? BM.getdefault(p) : nothing) for p in parameters(sys)]),
+                bindings = sort([string(k, " => ", v) for (k, v) in ModelingToolkit.bindings(sys)]))
+        end
+        convert(f, live) = parse_basemodelica(f; parser = :julia, simplify = false, live_bindings = live)
+        for live in (false, true)
+            reference = Dict(f => canonical(convert(f, live)) for f in files)
+            jobs = repeat(files, 8)
+            results = Vector{Any}(undef, length(jobs))
+            Threads.@threads for i in eachindex(jobs)
+                results[i] = try
+                    canonical(convert(jobs[i], live)) == reference[jobs[i]]
+                catch e
+                    sprint(showerror, e)
+                end
+            end
+            println("THREADS ", Threads.nthreads(), " ", live, " ", count(==(true), results), "/", length(jobs))
+        end
+        # Static scheduling exercises workers explicitly, rather than accepting
+        # an arbitrary spawned task that happened to land on the main thread.
+        antlr = Vector{Tuple{Int, String}}(undef, Threads.nthreads())
+        Threads.@threads :static for i in eachindex(antlr)
+            id = Threads.threadid()
+            message = id == 1 ? "main thread skipped" : try
+                parse_basemodelica(files[1]; simplify = false)
+                "unexpectedly accepted"
             catch e
                 sprint(showerror, e)
             end
+            antlr[i] = (id, message)
         end
-        # The ANTLR parser calls Python, which only works on the main thread
-        antlr = fetch(Threads.@spawn try
-            Threads.threadid() == 1 || parse_basemodelica(files[1]; simplify = false)
-            "main thread"
-        catch e
-            sprint(showerror, e)
-        end)
-        println("THREADS ", Threads.nthreads(), " ", count(==(true), results), "/", length(jobs))
-        println("ANTLR ", antlr)
+        workers = filter(entry -> first(entry) != 1, antlr)
+        @assert !isempty(workers)
+        @assert all(entry -> occursin("must run on the main thread", last(entry)), workers)
+        println("ANTLR worker rejection verified")
         """
         julia = `$(Base.julia_cmd()) --startup-file=no -t 4 --project=$(Base.active_project())`
-        output = read(pipeline(`$julia -e $code`; stderr = devnull), String)
-        @test occursin("THREADS 4 24/24", output)
-        @test occursin(r"ANTLR (main thread|.*must run on the main thread)", output)
+        output = mktemp() do path, io
+            proc = run(pipeline(`$julia -e $code`; stdout = io, stderr = io); wait = false)
+            finished = timedwait(() -> process_exited(proc), 300.0)
+            finished === :ok || kill(proc)
+            wait(proc)
+            @test finished === :ok
+            @test success(proc)
+            read(path, String)
+        end
+        @test occursin("THREADS 4 false 24/24", output)
+        @test occursin("THREADS 4 true 24/24", output)
+        @test occursin("ANTLR worker rejection verified", output)
     end
 end
 

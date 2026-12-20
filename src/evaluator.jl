@@ -927,10 +927,10 @@ function eval_AST(
         end
     end
 
-    # Pass 3: A parameter whose value refers to other parameters (`r = p*q`) keeps it as a
-    # symbolic default, which ModelingToolkit turns into a binding: `r` is then recomputed
-    # whenever `p` or `q` change, and cannot be set itself. A parameter marked
-    # `Evaluate = true` was evaluated at translation, so its value is resolved to a number.
+    # Pass 3: Resolve dependent parameters to independent numeric defaults unless
+    # live_bindings is enabled. In that opt-in mode, keep symbolic bindings that
+    # recompute dependents and prevent direct overrides. Evaluate=true parameters
+    # are always resolved; unresolved expressions can still remain bindings.
     for name in (live_bindings ? evaluated_parameter_names : declared_names)
         haskey(variable_map, name) || continue
         sym = variable_map[name]

@@ -33,10 +33,16 @@ end
               annotation(experiment(StartTime = 0.0, StopTime = 1.0, Interval = 0.1));
             """
         )
-        # MTK appends the retained algebraic equation to the affect. Its implicit
-        # solve inherits problem-level saveat despite having tspan = (t, t).
-        @test solve(create_odeproblem(path; parser), Rodas5P();
-            reltol = 1.0e-9, abstol = 1.0e-11).retcode == ReturnCode.Success
+        # Default output options are attached after implicit callback construction.
+        default_prob = create_odeproblem(path; parser)
+        default_sol = solve(default_prob, Rodas5P(); reltol = 1.0e-9, abstol = 1.0e-11)
+        @test default_sol.retcode == ReturnCode.Success
+        @test all(t -> any(saved -> isapprox(saved, t; atol = 1.0e-12), default_sol.t), 0.0:0.1:1.0)
+        default_sys = default_prob.f.sys
+        @test default_sol(1.0; idxs = default_sys.q) ≈ sqrt(1.5) atol = 1.0e-8
+        expected_default_x = 0.5 + 0.5 * (1.0 + sqrt(1.5))
+        @test default_sol(1.0; idxs = default_sys.x) ≈ expected_default_x atol = 1.0e-8
+        @test default_sol(1.0; idxs = default_sys.y) ≈ sqrt(1.0 + expected_default_x) atol = 1.0e-8
         prob = create_odeproblem(path; parser, saveat = Float64[])
         sol = solve(prob, Rodas5P(); saveat = 0.1, reltol = 1.0e-9, abstol = 1.0e-11)
         @test sol.retcode == ReturnCode.Success

@@ -125,19 +125,31 @@ end
             //! base 0.1.0
             package 'Shape'
               model 'Shape'
-                Real 'x'[$n];
+                Real 'x'[$n](each start = 0.0, each fixed = true);
               equation
-                der('x') = fill(1.0, $n);
+                der('x') = fill($n, $n);
               end 'Shape';
             end 'Shape';
             """)
             push!(paths, path)
         end
-        names(path) = sort(string.(ModelingToolkit.getname.(unknowns(
-            parse_basemodelica(path; parser, simplify = false)))))
-        first_a = names(paths[1])
-        @test length(first_a) == 2
-        @test length(names(paths[2])) == 4
-        @test names(paths[1]) == first_a
+        function snapshot(path)
+            raw = parse_basemodelica(path; parser, simplify = false)
+            names = sort(string.(ModelingToolkit.getname.(unknowns(raw))))
+            sys = BM.compile_system(BM.MTKEventsBackend(), raw)
+            sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5())
+            @test sol.retcode == ReturnCode.Success
+            values = [sol(1.0; idxs = getproperty(sys, Symbol(name))) for name in names]
+            return (; names, values)
+        end
+        first_a = snapshot(paths[1])
+        b = snapshot(paths[2])
+        last_a = snapshot(paths[1])
+        @test length(first_a.names) == 2
+        @test length(b.names) == 4
+        @test last_a.names == first_a.names
+        @test first_a.values ≈ fill(2.0, 2)
+        @test b.values ≈ fill(4.0, 4)
+        @test last_a.values ≈ first_a.values
     end
 end

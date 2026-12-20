@@ -36,7 +36,8 @@ include("records.jl")
 
 """
     parse_basemodelica(filename::AbstractString; parser::Symbol = :antlr,
-                       discrete_backend = :auto, simplify = true, arrays = :scalarize)
+                       discrete_backend = :auto, simplify = true, arrays = :scalarize,
+                       live_bindings = false)
 
 Parse a BaseModelica source file into a ModelingToolkit system.
 
@@ -58,7 +59,7 @@ Parse a BaseModelica source file into a ModelingToolkit system.
   [`register_discrete_backend!`](@ref); for example `:synchtoolkit` (clocked variables
   compiled by SynchToolkit.jl) is available after `using SynchToolkit`. `:auto` selects the
   registered backend that opted in to automatic selection, and `:mtk` if none did.
-- `live_bindings = false, arrays = :scalarize`: Keep dependent parameters independently overridable. Set to
+- `live_bindings = false`: Keep dependent parameters independently overridable. Set to
   `true` to recompute dependent bindings when their inputs change; bound parameters then
   cannot be overridden directly.
 - `simplify = true`: `true` returns the system compiled by the backend's
