@@ -107,6 +107,9 @@ function relation_undetermined(distance, scale, just_crossed)
     # A root's forced direction must survive residual sign noise during the
     # same event iteration. This wider protection belongs only to that root;
     # applying it to unrelated small operands would freeze their Booleans.
+    distance = Symbolics.unwrap(distance)
+    scale = Symbolics.unwrap(scale)
+    just_crossed = Symbolics.unwrap(just_crossed)
     return (distance <= ROOT_TOLERANCE * scale) |
         (just_crossed & (distance <= ROOT_TOLERANCE * max(1, scale)))
 end
