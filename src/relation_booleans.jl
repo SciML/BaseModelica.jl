@@ -91,12 +91,14 @@ end
 # The value of the relation `atom` once its crossing has the sign `sign`.
 relation_value_after(atom, sign) = (SymbolicUtils.operation(atom) in (>, >=)) == (sign > 0)
 
-# A relation `a op b` is undetermined when |a - b| <= ROOT_TOLERANCE * (1 + |a| + |b|).
+# Compare the crossing with the operands' own scale, without an absolute floor
+# that would permanently freeze small-valued relations. A zero scale keeps an
+# exact zero crossing undetermined; no division or nonzero floor is needed.
 const ROOT_TOLERANCE = 1.0e-9
 
 function crossing_scale(atom)
     a, b = SymbolicUtils.arguments(atom)
-    return 1 + abs(a) + abs(b)
+    return max(abs(a), abs(b))
 end
 
 function evaluate_boolean(expr, values)

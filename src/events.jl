@@ -609,6 +609,17 @@ same_event_time(a, b) = isfinite(b) && abs(a - b) <= 32eps(Float64) * max(1, abs
 sample_tick(time, start, interval) = time >= start &&
     abs((time - start) / interval - round((time - start) / interval)) <= 32eps(Float64) * max(1, abs((time - start) / interval))
 
+# Decimal grid points can differ from the supplied start by a few ulps. Cap
+# the tolerance by the period so distinct representable ticks never coalesce.
+sample_time_matches(a, b, interval) = same_event_time(a, b) && abs(a - b) < interval / 2
+
+function initial_sample_index(time, start, interval)
+    ticks = max(0.0, (time - start) / interval)
+    nearest = round(ticks)
+    return sample_time_matches(time, start + nearest * interval, interval) ?
+        nearest : ceil(ticks)
+end
+
 function same_selection_time(select::WhenSelection, a, b)
     same_event_time(a, b) || return false
     return all(block -> isnothing(block.sample) || abs(a - b) < block.sample[2] / 2,
@@ -725,8 +736,9 @@ function (select::WhenSelection)(modified, observed, ctx, integ)
             slot = Symbol(:tick_, i)
             last_tick = modified[slot]
             k = !select.initialize && isfinite(last_tick) ? last_tick + 1 :
-                max(0.0, ceil((time - start) / interval))
-            due = time >= start + k * interval
+                initial_sample_index(time, start, interval)
+            tick_time = start + k * interval
+            due = time >= tick_time || sample_time_matches(time, tick_time, interval)
             active[i] |= due
             tick_slot = findfirst(==(slot), keys(modified))
             # Only the initial call derives an index from time. Later calls advance

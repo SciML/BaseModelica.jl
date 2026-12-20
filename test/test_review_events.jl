@@ -6,6 +6,29 @@ function review_model(body)
     return path
 end
 
+@testset "Small relation guards after a discrete change ($parser)" for parser in (:julia, :antlr)
+    path = review_model("""
+      Real 'x'(start = 0.0, fixed = true);
+      discrete Real 'threshold'(start = 1e-10, fixed = true);
+      Boolean 'b_and'; Boolean 'b_or'; Boolean 'b_not';
+    equation
+      der('x') = 1.0;
+      'b_and' = 'x' > 0.25 and (time + 1.0)*1e-12 < 'threshold';
+      'b_or' = 'x' <= 0.25 or (time + 1.0)*1e-12 > 'threshold';
+      'b_not' = not ('x' <= 0.25 or (time + 1.0)*1e-12 > 'threshold');
+      when 'x' > 0.5 then 'threshold' = 1e-13; end when;
+    """)
+    sys = parse_basemodelica(path; parser)
+    sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5(); dtmax = 0.1)
+    @test sol.retcode == ReturnCode.Success
+    for sym in (sys.b_and, sys.b_not)
+        @test isone(sol(0.4; idxs = sym))
+        @test iszero(sol(0.6; idxs = sym))
+    end
+    @test iszero(sol(0.4; idxs = sys.b_or))
+    @test isone(sol(0.6; idxs = sys.b_or))
+end
+
 @testset "Representable sample ticks at large absolute time ($parser)" for parser in (:julia, :antlr)
     path = review_model("""
       Real 'x'(start = 0.0, fixed = true);
@@ -28,17 +51,42 @@ end
     end
 end
 
-@testset "Decisive Boolean operand wins over near-zero relation ($parser)" for parser in (:julia, :antlr)
+@testset "Decimal sample starts ($parser)" for parser in (:julia, :antlr)
+    path = review_model("""
+      Real 'x'(start = 0.0, fixed = true);
+      discrete Integer 'n'(start = 0, fixed = true);
+    equation
+      der('x') = 1.0;
+      when sample(0.0, 0.1) then 'n' = pre('n') + 1; end when;
+    """)
+    sys = parse_basemodelica(path; parser)
+    prob = ODEProblem(sys, [], (0.0, 0.35))
+    for (start, count) in ((0.0, 4), (0.05, 3), (0.3, 4), (2.3, 4), (0.35, 3))
+        # Exercise normal adaptive stepping and remade time spans, including
+        # starts on decimal ticks and starts strictly between ticks.
+        sol = solve(remake(prob; tspan = (start, start + 0.35)), Tsit5())
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.ps[sys.n]) == count
+    end
+end
+
+@testset "Small relation operands ($parser, $expression)" for parser in (:julia, :antlr),
+        expression in (
+            "'x' > 0.5 or (time + 1.0)*1e-12 > 1e-10",
+            "'x' > 0.5 and (time + 1.0)*1e-12 < 1e-10",
+            "not ('x' <= 0.5 or (time + 1.0)*1e-12 > 1e-10)",
+        )
     path = review_model("""
       Real 'x'(start = 0.0, fixed = true);
       Boolean 'b';
     equation
       der('x') = 1.0;
-      'b' = 'x' > 0.5 or (time + 1.0)*1e-12 > 1e-10;
+      'b' = $expression;
     """)
     sys = parse_basemodelica(path; parser)
     sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5(); dtmax = 0.1)
     @test sol.retcode == ReturnCode.Success
     @test iszero(sol(0.4; idxs = sys.b))
     @test isone(sol(0.6; idxs = sys.b))
+    @test isone(sol(0.9; idxs = sys.b))
 end
