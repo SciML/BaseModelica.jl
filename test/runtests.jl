@@ -10,6 +10,7 @@ run_tests(;
     core = function ()
         @safetestset "Julia Parser Tests" include("test_julia_parser.jl")
         @safetestset "ANTLR Parser Tests" include("test_antlr_parser.jl")
+        @safetestset "README Example Tests" include("test_readme.jl")
         @safetestset "Error Message Tests" include("test_error_messages.jl")
         @safetestset "Event Tests" include("test_events.jl")
         @safetestset "Event Regression Tests" include("test_event_regressions.jl")

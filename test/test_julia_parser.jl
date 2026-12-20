@@ -16,12 +16,38 @@ PC = BM.ParserCombinator
         @test unary_minus_test isa BM.BaseModelicaUnaryMinus
         @test BM.eval_AST(unary_minus_test) == -5.0
 
-        # Terms after a leading unary minus must not be dropped
-        @test BM.eval_AST(only(PC.parse_one("-5 - 3", BM.arithmetic_expression))) == -8.0
-        @test BM.eval_AST(only(PC.parse_one("-2*3 + 10", BM.arithmetic_expression))) == 4.0
-        @test BM.eval_AST(only(PC.parse_one("-2^2 + 1", BM.arithmetic_expression))) == -3.0
-        @test BM.eval_AST(only(PC.parse_one("+2 - 3 + 4", BM.arithmetic_expression))) == 3.0
-        @test BM.eval_AST(only(PC.parse_one("-1 + 2 - 3", BM.arithmetic_expression))) == -2.0
+        complete_arithmetic = BM.arithmetic_expression + PC.Eos()
+        for (expr, expected) in (
+                ("-5 - 3", -8.0), ("-2*3 + 10", 4.0), ("-2^2 + 1", -3.0),
+                ("+2 - 3 + 4", 3.0), ("-1 + 2 - 3", -2.0),
+            )
+            @test BM.eval_AST(only(PC.parse_one(expr, complete_arithmetic))) == expected
+        end
+    end
+
+    @testset "Signed comparison operands" begin
+        complete_expression = BM.expression + PC.Eos()
+        for (expr, expected) in (
+                ("2 < -1.0", false), ("2 >= +1.0", true),
+                ("2 < - 1.0", false), ("2 >= + 1.0", true),
+                ("if 1 > -1.0 then 2 else 3", 2.0),
+            )
+            @test BM.eval_AST(only(PC.parse_one(expr, complete_expression))) == expected
+        end
+        for (expr, count) in (
+                ("1<2", 1), ("1< 2", 1), ("1< 2 and 3< 4 and 5< 6", 108),
+            )
+            @test length(collect(PC.parse_all_nocache(expr, complete_expression))) == count
+        end
+    end
+
+    @testset "Whitespace in unsigned comparisons" begin
+        complete_expression = BM.expression + PC.Eos()
+        compact = collect(PC.parse_all_nocache("1<2", complete_expression))
+        spaced = collect(PC.parse_all_nocache("1< 2", complete_expression))
+        @test !isempty(compact)
+        @test length(spaced) == length(compact)
+        @test all(result -> BM.eval_AST(only(result)) === true, spaced)
     end
 
     @testset "Leading Unary Minus In Equation" begin
@@ -30,7 +56,6 @@ PC = BM.ParserCombinator
         )
         unary_system = parse_basemodelica(unary_path, parser = :julia)
         dv_eq = only(filter(eq -> isequal(eq.lhs, BM.D(unary_system.v)), equations(unary_system)))
-        # der('v') = -'x' - 0.1*'v' must keep the damping term
         rhs_val = ModelingToolkit.substitute(
             dv_eq.rhs, Dict(unary_system.x => 2.0, unary_system.v => 3.0)
         )

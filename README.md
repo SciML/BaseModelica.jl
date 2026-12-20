@@ -157,11 +157,12 @@ import Pkg;
 Pkg.add("BaseModelica");
 ```
 
-# Example
+## Example
 
-A Base Modelica model is in the file `ExampleFirstOrder.mo`. Inside of the file is a Base Modelica model specifying a simple first order linear differential equation:
+Save the following first-order model as `ExampleFirstOrder.bmo` in your Julia working directory.
 
-```
+```modelica
+//! base 0.1.0
 package 'FirstOrder'
   model 'FirstOrder'
     parameter Real 'x0' = 0 "Initial value for 'x'";
@@ -169,7 +170,7 @@ package 'FirstOrder'
   initial equation
     'x' = 'x0' "Set initial value of 'x' to 'x0'";
   equation
-    der('x') = 1.0 - 'x'; 
+    der('x') = 1.0 - 'x';
   end 'FirstOrder';
 end 'FirstOrder';
 ```
@@ -179,14 +180,14 @@ To parse the model in the file to ModelingToolkit, use the `parse_basemodelica` 
 ```julia
 using BaseModelica
 
-sys = parse_basemodelica("path/to/ExampleFirstOrder.bmo")
+sys = parse_basemodelica("ExampleFirstOrder.bmo")
 ```
 
 To create an ODEProblem using the experiment settings, use `create_odeproblem`
 (subject to the `Interval` limitation above):
 
 ```julia
-using BaseModelica, DifferentialEquations
+using BaseModelica
 
 # Automatically sets tspan, reltol, and saveat (and dtmax for models without states)
 # from the annotation if present
@@ -196,9 +197,10 @@ prob = create_odeproblem("path/to/ExampleFirstOrder.bmo")
 sol = solve(prob)
 ```
 
-If the model contains an experiment annotation like:
+You can add an experiment annotation inside the model, after the equations and before `end 'FirstOrder';`.
+
 ```modelica
-annotation(experiment(StartTime = 0, StopTime = 2.0, Tolerance = 1e-06, Interval = 0.004))
+annotation(experiment(StartTime = 0, StopTime = 2.0, Tolerance = 1e-06, Interval = 0.004));
 ```
 
 The time span, relative tolerance, and save interval will be automatically configured from the annotation.
