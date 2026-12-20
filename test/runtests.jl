@@ -107,6 +107,9 @@ run_tests(;
                 @safetestset "Precompile Workload Tests" include("test_precompile_workload.jl")
             end
         end
+        if isempty(selected_core_files) || "test_review_events.jl" in selected_core_files
+            @safetestset "Review Event Tests" include("test_review_events.jl")
+        end
         return nothing
     end,
     groups = Dict(

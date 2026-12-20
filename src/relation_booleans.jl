@@ -105,6 +105,36 @@ function evaluate_boolean(expr, values)
     return value
 end
 
+# Known true and known false evidence. A decisive operand can resolve a
+# connective even when another relation is within its root tolerance.
+function boolean_knowledge(expr, atoms)
+    expr = Symbolics.unwrap(expr)
+    haskey(atoms, expr) && return atoms[expr]
+    if SymbolicUtils.iscall(expr)
+        op = SymbolicUtils.operation(expr)
+        args = SymbolicUtils.arguments(expr)
+        if op in (&, |, xor)
+            return reduce(map(arg -> boolean_knowledge(arg, atoms), args)) do a, b
+                at, af = a
+                bt, bf = b
+                op === (&) && return (at & bt, af | bf)
+                op === (|) && return (at | bt, af & bf)
+                return ((at & bf) | (af & bt), (at & bt) | (af & bf))
+            end
+        elseif op in (!, ~)
+            yes, no = boolean_knowledge(only(args), atoms)
+            return (no, yes)
+        elseif op === ifelse
+            ct, cf = boolean_knowledge(args[1], atoms)
+            at, af = boolean_knowledge(args[2], atoms)
+            bt, bf = boolean_knowledge(args[3], atoms)
+            return ((ct & at) | (cf & bt) | (at & bt),
+                (ct & af) | (cf & bf) | (af & bf))
+        end
+    end
+    return (expr, !expr)
+end
+
 """
     RelationBooleanUpdate
 
@@ -152,16 +182,20 @@ function (update::RelationBooleanUpdate)(modified, observed, ctx, integ)
             )
         end
     end
-    frozen = [any(i -> undetermined[i], deps) for deps in update.depends]
     current = Bool[v > 0.5 for v in old[1:n]]
     for _ in 0:length(current)
         for (value, b) in zip(update.values, current)
             substitutions[value] = b
         end
-        next = Bool[
-            frozen[k] ? current[k] : evaluate_boolean(d, substitutions)
-                for (k, d) in enumerate(update.definitions)
-        ]
+        knowledge = Dict{Any, Any}(value => (b, !b) for (value, b) in zip(update.values, current))
+        for (i, atom) in enumerate(update.atoms)
+            value = substitutions[atom]
+            knowledge[atom] = undetermined[i] ? (false, false) : (value, !value)
+        end
+        next = Bool[begin
+            yes, no = boolean_knowledge(d, knowledge)
+            yes ? true : no ? false : current[k]
+        end for (k, d) in enumerate(update.definitions)]
         next == current && break
         current = next
     end
@@ -345,15 +379,16 @@ function lower_relation_booleans(eqs, model_name; blocks = WhenBlock[])
             )
         end
         # Mismatches of the Booleans whose relations are all away from their roots
+        knowledge = Dict{Any, Any}()
+        for (i, atom) in enumerate(atoms)
+            j = crossing_of[i]
+            determined = j == 0 ? true : abs(crossings[j]) > ROOT_TOLERANCE * scales[j]
+            knowledge[atom] = (determined & atom, determined & !atom)
+        end
         mismatch = sum(eachindex(defined)) do k
-            determined = prod(
-                (
-                    ifelse(abs(crossings[crossing_of[i]]) > ROOT_TOLERANCE * scales[crossing_of[i]], 1.0, 0.0)
-                        for i in depends[k] if crossing_of[i] != 0
-                );
-                init = 1.0
-            )
-            determined * abs(ifelse(definitions_[k], 1.0, 0.0) - syms[defined[k]])
+            yes, no = boolean_knowledge(definitions_[k], knowledge)
+            ifelse(yes, abs(1.0 - syms[defined[k]]),
+                ifelse(no, abs(syms[defined[k]]), 0.0))
         end
         push!(
             discrete_events, ModelingToolkitBase.SymbolicDiscreteCallback(
