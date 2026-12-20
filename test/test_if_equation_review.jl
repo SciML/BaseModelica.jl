@@ -174,7 +174,7 @@ end
             end
         end
         sys = if id == "E1"
-            @test_logs (:warn, r"parameters 'p', 'q' select unbalanced if-equation") min_level = Base.CoreLogging.Warn parse_basemodelica(path; parser, arrays)
+            @test_logs (:warn, r"parameters 'p', 'q' select unbalanced if-equation") min_level = Base.CoreLogging.Warn parse_basemodelica(path; parser, arrays, live_bindings = true)
         elseif id == "E13"
             @test_logs (:warn, r"parameters 'initType', 'initType2' select unbalanced if-equation") min_level = Base.CoreLogging.Warn parse_basemodelica(path; parser, arrays)
         elseif id in ("B13", "S6", "S8", "S9")
