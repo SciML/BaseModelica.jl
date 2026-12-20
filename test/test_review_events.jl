@@ -18,11 +18,14 @@ end
     """)
     sys = parse_basemodelica(path; parser)
     start, period = 2.0^40, 2.0^-10
-    sol = solve(ODEProblem(sys, [], (start, start + 8period)), Tsit5();
-        dt = period, adaptive = false)
-    @test sol.retcode == ReturnCode.Success
-    @test last(sol.ps[sys.n]) == 9
-    @test last(sol.ps[sys.m]) == 5
+    prob = ODEProblem(sys, [], (start, start + 8period))
+    for trial in 1:3
+        problem = trial == 3 ? remake(prob) : prob
+        sol = solve(problem, Tsit5(); dt = period, adaptive = false)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.ps[sys.n]) == 9
+        @test last(sol.ps[sys.m]) == 5
+    end
 end
 
 @testset "Decisive Boolean operand wins over near-zero relation ($parser)" for parser in (:julia, :antlr)
