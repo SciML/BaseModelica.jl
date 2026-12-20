@@ -699,7 +699,7 @@ end
 
 function eval_AST(
         model::BaseModelicaModel; backend::AbstractDiscreteBackend = MTKEventsBackend(),
-        simplify = true, arrays = :scalarize
+        simplify = true, live_bindings = false, arrays = :scalarize
     )
     empty!(variable_map)
     empty!(parameter_val_map)
@@ -931,7 +931,8 @@ function eval_AST(
     # symbolic default, which ModelingToolkit turns into a binding: `r` is then recomputed
     # whenever `p` or `q` change, and cannot be set itself. A parameter marked
     # `Evaluate = true` was evaluated at translation, so its value is resolved to a number.
-    for name in evaluated_parameter_names
+    for name in (live_bindings ? evaluated_parameter_names : declared_names)
+        haskey(variable_map, name) || continue
         sym = variable_map[name]
         haskey(parameter_val_map, sym) || continue
         value = resolve_value(parameter_val_map[sym], parameter_val_map)
@@ -1144,14 +1145,7 @@ function eval_AST(
     if !isnothing(experiment)
         sys = SymbolicUtils.setmetadata(sys, ExperimentAnnotation, experiment)
     end
-    if simplify === true
-        return compile_system(backend, sys)
-    elseif simplify === false
-        return sys
-    else
-        compiled = simplify(sys)
-        return backend isa MTKEventsBackend ? check_algebraic_crossings(compiled) : compiled
-    end
+    return finish_conversion(sys, backend, simplify)
 end
 
 """
@@ -1327,6 +1321,8 @@ end
 function eval_AST(function_call::BaseModelicaFunctionCall)
     name = function_call_name(function_call)
     haskey(record_type_map, name) && return record_constructor(name, function_call.args.args)
+    any(arg -> arg isa BaseModelicaNamedArgument, function_call.args.args) &&
+        unsupported("named function arguments are not supported")
     user_function = get(user_function_map, name, nothing)
     if !isnothing(user_function)
         return inline_user_function(user_function, function_call.args.args)
@@ -1431,13 +1427,25 @@ Convert a parsed `BaseModelicaPackage` into a ModelingToolkit `System`. See
 [`parse_basemodelica`](@ref) for the keyword arguments.
 """
 function baseModelica_to_ModelingToolkit(
-        package::BaseModelicaPackage; discrete_backend = :auto, simplify = true, arrays = :scalarize
+        package::BaseModelicaPackage; discrete_backend = :auto, simplify = true, live_bindings = false, arrays = :scalarize
     )
     validate_array_mode(arrays)
     backend = select_backend(discrete_backend)
-    return @lock CONVERSION_LOCK eval_AST(package; backend, simplify, arrays)
+    sys = @lock CONVERSION_LOCK eval_AST(package; backend, simplify = false, live_bindings, arrays)
+    return finish_conversion(sys, backend, simplify)
 end
 
 # The conversion keeps its state in module-level globals (`variable_map`, ...), so
 # conversions running on several threads at once would overwrite each other's state.
 const CONVERSION_LOCK = ReentrantLock()
+
+function finish_conversion(sys, backend, simplify)
+    if simplify === true
+        return compile_system(backend, sys)
+    elseif simplify === false
+        return sys
+    else
+        compiled = simplify(sys)
+        return backend isa MTKEventsBackend ? check_algebraic_crossings(compiled) : compiled
+    end
+end

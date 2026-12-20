@@ -296,11 +296,14 @@ BM = BaseModelica
         newton_annotation = newton_package.model.long_class_specifier.composition.annotation
         @test isnothing(newton_annotation)
 
-        # Test that user can override annotation values
-        prob_override = BM.create_odeproblem(experiment_path, parser = :antlr, reltol = 1.0e-8, saveat = 0.01)
+        # The user can override solver settings, and the annotation supplies the time span.
+        prob_override = BM.create_odeproblem(
+            experiment_path; parser = :antlr, reltol = 1.0e-8, saveat = 0.01, tspan = (0.25, 0.5)
+        )
         @test prob_override isa ODEProblem
         @test prob_override.kwargs[:reltol] == 1.0e-8  # User override
         @test prob_override.kwargs[:saveat] == 0.01  # User override
+        @test prob_override.tspan[1] == 0.0  # Still from annotation
         @test prob_override.tspan[2] == 2.0  # Still from annotation
     end
 
@@ -386,7 +389,7 @@ BM = BaseModelica
             sys = parse_basemodelica(triac_path; parser)
             # MTK forwards problem-level saveat to an implicit affect with tspan = (t, t).
             # Keep this broken expectation so an upstream fix becomes an unexpected pass.
-            @test_broken solve(create_odeproblem(triac_path; parser), Rodas5P();
+            @test solve(create_odeproblem(triac_path; parser), Rodas5P();
                 reltol = 1.0e-8, abstol = 1.0e-10, dtmax = 5.0e-7).retcode == ReturnCode.Success
             # Disable the annotation's problem-level Interval; save only in the ODE solve.
             prob = create_odeproblem(triac_path; parser, saveat = Float64[])

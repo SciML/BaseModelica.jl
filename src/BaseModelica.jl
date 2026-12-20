@@ -58,6 +58,9 @@ Parse a BaseModelica source file into a ModelingToolkit system.
   [`register_discrete_backend!`](@ref); for example `:synchtoolkit` (clocked variables
   compiled by SynchToolkit.jl) is available after `using SynchToolkit`. `:auto` selects the
   registered backend that opted in to automatic selection, and `:mtk` if none did.
+- `live_bindings = false, arrays = :scalarize`: Keep dependent parameters independently overridable. Set to
+  `true` to recompute dependent bindings when their inputs change; bound parameters then
+  cannot be overridden directly.
 - `simplify = true`: `true` returns the system compiled by the backend's
   [`compile_system`](@ref) (`mtkcompile`, plus any compiler passes the backend needs).
   `false` returns the unsimplified system, for example to pass to
@@ -87,13 +90,11 @@ system = parse_basemodelica(filename)
 """
 function parse_basemodelica(
         filename::AbstractString; parser::Symbol = :antlr, discrete_backend = :auto,
-        simplify = true, arrays = :scalarize
+        simplify = true, live_bindings = false, arrays = :scalarize
     )
     validate_array_mode(arrays)
-    return @lock CONVERSION_LOCK begin
-        package = parse_package(filename, parser)
-        baseModelica_to_ModelingToolkit(package; discrete_backend, simplify, arrays)
-    end
+    package = parse_package(filename, parser)
+    return baseModelica_to_ModelingToolkit(package; discrete_backend, simplify, live_bindings, arrays)
 end
 
 function parse_package(filename::AbstractString, parser::Symbol)
@@ -283,11 +284,11 @@ prob.tspan
 """
 function create_odeproblem(
         filename::AbstractString; parser::Symbol = :antlr, u0 = [], discrete_backend = :auto,
-        simplify = true, arrays = :scalarize, kwargs...
+        simplify = true, live_bindings = false, arrays = :scalarize, kwargs...
     )
     simplify === false &&
         throw(ArgumentError("create_odeproblem needs a simplified system; pass `simplify = true` or a function"))
-    sys = parse_basemodelica(filename; parser, discrete_backend, simplify, arrays)
+    sys = parse_basemodelica(filename; parser, discrete_backend, simplify, live_bindings, arrays)
 
     # Experiment settings travel with the system as metadata; explicit keyword arguments
     # take precedence over the defaults derived from them
@@ -306,11 +307,18 @@ function create_odeproblem(
         defaults[:dtmax] = something(interval, (tspan[2] - tspan[1]) / 500)
     end
     defaults = NamedTuple(k => v for (k, v) in defaults if !haskey(kwargs, k))
-    return ODEProblem(
+    options = merge(defaults, (; kwargs...))
+    save_keys = (:saveat, :save_start, :save_end, :save_everystep, :save_idxs, :dense)
+    save_options = (; (k => v for (k, v) in pairs(options) if k in save_keys)...)
+    build_options = (; (k => v for (k, v) in pairs(options) if !(k in save_keys))...)
+    # Implicit affects construct zero-duration problems during ODEProblem creation.
+    # Attach output options afterwards so those internal problems cannot inherit them.
+    prob = ODEProblem(
         sys, u0, tspan;
         missing_guess_value = ModelingToolkitBase.MissingGuessValue.Constant(0.0),
-        defaults..., kwargs...
+        build_options...
     )
+    return SciMLBase.remake(prob; save_options...)
 end
 
 include("precompilation.jl")

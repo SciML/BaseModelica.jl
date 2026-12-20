@@ -95,7 +95,7 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
     end
 
     @testset "Dependent bindings are recomputed by remake ($parser)" for parser in (:julia, :antlr)
-        prob = create_odeproblem(testfile("DependentBindings"); parser)
+        prob = create_odeproblem(testfile("DependentBindings"); parser, live_bindings = true)
         sys = prob.f.sys
         @test parameter_names(sys) == Set([:p, :q, :w])
         @test Set(ModelingToolkit.getname.(ModelingToolkit.bound_parameters(sys))) ==
@@ -146,7 +146,7 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
         using BaseModelica, ModelingToolkit
         files = joinpath.($(repr(joinpath(dirname(dirname(pathof(BM))), "test", "testfiles"))),
             ["ParameterBindings.bmo", "DependentBindings.bmo", "CauerLowPassAnalog.bmo"])
-        convert(f) = parse_basemodelica(f; parser = :julia, simplify = false)
+        convert(f) = parse_basemodelica(f; parser = :julia, simplify = false, live_bindings = true)
         canonical(sys) = sort([string(k, " => ", v) for (k, v) in ModelingToolkit.bindings(sys)])
         reference = Dict(f => canonical(convert(f)) for f in files)
         jobs = repeat(files, 8)
@@ -173,4 +173,30 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
         @test occursin("THREADS 4 24/24", output)
         @test occursin(r"ANTLR (main thread|.*must run on the main thread)", output)
     end
+end
+
+@testset "Dependent parameter overrides remain the default ($parser)" for parser in (:julia, :antlr)
+    prob = create_odeproblem(testfile("DependentBindings"); parser)
+    sys = prob.f.sys
+    @test remake(prob; p = [sys.r => 7.0]).ps[sys.r] == 7.0
+end
+
+@testset "Custom simplify can import on another thread" begin
+    path = testfile("DependentBindings")
+    code = """
+    using BaseModelica, ModelingToolkit, Test
+    path = ARGS[1]
+    simplify = raw -> begin
+        nested = fetch(Threads.@spawn parse_basemodelica(path; parser = :julia, simplify = false))
+        @test length(unknowns(nested)) == length(unknowns(raw))
+        mtkcompile(raw)
+    end
+    @test parse_basemodelica(path; parser = :julia, simplify) isa System
+    """
+    proc = run(pipeline(`$(Base.julia_cmd()) --startup-file=no --threads=2 --project=$(Base.active_project()) -e $code $path`); wait = false)
+    finished = timedwait(() -> process_exited(proc), 300.0)
+    finished === :ok || kill(proc)
+    wait(proc)
+    @test finished === :ok
+    @test success(proc)
 end

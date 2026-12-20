@@ -115,3 +115,29 @@ end
         end
     end
 end
+
+@testset "Array shape cache A/B/A ($parser)" for parser in (:julia, :antlr)
+    mktempdir() do dir
+        paths = String[]
+        for n in (2, 4)
+            path = joinpath(dir, "shape$n.bmo")
+            write(path, """
+            //! base 0.1.0
+            package 'Shape'
+              model 'Shape'
+                Real 'x'[$n];
+              equation
+                der('x') = fill(1.0, $n);
+              end 'Shape';
+            end 'Shape';
+            """)
+            push!(paths, path)
+        end
+        names(path) = sort(string.(ModelingToolkit.getname.(unknowns(
+            parse_basemodelica(path; parser, simplify = false)))))
+        first_a = names(paths[1])
+        @test length(first_a) == 2
+        @test length(names(paths[2])) == 4
+        @test names(paths[1]) == first_a
+    end
+end

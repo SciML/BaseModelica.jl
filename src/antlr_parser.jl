@@ -1288,6 +1288,7 @@ function visit_functionArguments(visitor::ASTBuilderVisitor, ctx::Py)
     #   | functionPartialApplication (',' functionArgumentsNonFirst)?
     #   | namedArguments
 
+
     args = []
     collect_named_arguments!(visitor, ctx.namedArguments(), args)
 

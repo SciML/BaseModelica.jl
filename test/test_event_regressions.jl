@@ -35,7 +35,7 @@ end
         )
         # MTK appends the retained algebraic equation to the affect. Its implicit
         # solve inherits problem-level saveat despite having tspan = (t, t).
-        @test_broken solve(create_odeproblem(path; parser), Rodas5P();
+        @test solve(create_odeproblem(path; parser), Rodas5P();
             reltol = 1.0e-9, abstol = 1.0e-11).retcode == ReturnCode.Success
         prob = create_odeproblem(path; parser, saveat = Float64[])
         sol = solve(prob, Rodas5P(); saveat = 0.1, reltol = 1.0e-9, abstol = 1.0e-11)

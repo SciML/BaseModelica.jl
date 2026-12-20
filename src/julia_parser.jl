@@ -528,7 +528,7 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
         E"end"
     factor = primary + spc + ((e"^" | e".^") + spc + primary)[0:1] |> create_factor
     term = factor + spc + Star(mul_operator + spc + factor) |> create_term
-    arithmetic_expression = add_operator[0:1] + spc + term + spc +
+    arithmetic_expression = spc + (add_operator + spc)[0:1] + term + spc +
         Star(add_operator + spc + term) |> create_arithmetic_expression
 
     subscript = (spc + E":" + spc > BMColon) | expression
@@ -631,7 +631,7 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
     #equations
 
     relation = arithmetic_expression + spc +
-        (relational_operator + spc + arithmetic_expression)[0:1]
+        (relational_operator + arithmetic_expression)[0:1]
     logical_factor = (e"not"[0:1] |> (x -> !isempty(x) ? BMNOT() : nothing)) + spc +
         relation |> create_relation
     logical_term = logical_factor + spc + Star((E"and" > BMAND) + spc + logical_factor) |>
