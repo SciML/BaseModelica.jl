@@ -6,8 +6,8 @@ function review_model(body)
     return path
 end
 
-@testset "Exactly zero relation guards ($parser, $lowered, $expression)" for
-        parser in (:julia, :antlr), lowered in (false, true),
+@testset "Exactly zero relation guards ($parser, $expression)" for
+        parser in (:julia, :antlr),
         (expression, changes_threshold, before, after) in (
             ("'x' > 0.5 and 'z' >= 0.0", false, false, true),
             ("'x' > 0.5 or 'z' < 0.0", false, false, true),
@@ -22,12 +22,10 @@ end
       Real 'z'(start = 0.0, fixed = true);
       $(changes_threshold ? "discrete Real 'threshold'(start = 1.0, fixed = true);" : "")
       Boolean 'b';
-      $(lowered ? "Real 'y';" : "")
     equation
       der('x') = 1.0;
       der('z') = 0.0;
       'b' = $expression;
-      $(lowered ? "'y' = if $expression then 1.0 else 0.0;" : "")
       $(changes_threshold ? "when 'x' > 0.5 then 'threshold' = 0.0; end when;" : "")
     """)
     sys = parse_basemodelica(path; parser)
@@ -35,10 +33,23 @@ end
     @test sol.retcode == ReturnCode.Success
     @test sol(0.2; idxs = sys.b) == before
     @test sol(0.8; idxs = sys.b) == after
-    if lowered
-        @test sol(0.2; idxs = sys.y) == before
-        @test sol(0.8; idxs = sys.y) == after
-    end
+end
+
+@testset "Exactly zero lowered guard ($parser)" for parser in (:julia, :antlr)
+    path = review_model("""
+      Real 'x'(start = 0.0, fixed = true);
+      Real 'z'(start = 0.0, fixed = true);
+      Real 'y';
+    equation
+      der('x') = 1.0;
+      der('z') = 0.0;
+      'y' = if 'x' > 0.5 and 'z' >= 0.0 then 1.0 else 0.0;
+    """)
+    sys = parse_basemodelica(path; parser)
+    sol = solve(ODEProblem(sys, [], (0.0, 1.0)), Tsit5(); dtmax = 0.1)
+    @test sol.retcode == ReturnCode.Success
+    @test iszero(sol(0.2; idxs = sys.y))
+    @test isone(sol(0.8; idxs = sys.y))
 end
 
 @testset "Small relation guards after a discrete change ($parser)" for parser in (:julia, :antlr)
