@@ -12,6 +12,7 @@ MLStyle = "0.4.17"
 ModelingToolkit = "11.27"
 ModelingToolkitBase = "1.43"
 OrdinaryDiffEq = "7"
+OrdinaryDiffEqCore = "4.16.1"
 ParserCombinator = "2.2"
 PrecompileTools = "1.2.1"
 Pkg = "1"
@@ -43,10 +44,11 @@ Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 OrdinaryDiffEq = "1dea7af3-3e70-54e6-95c3-0bf5283fa5ed"
+OrdinaryDiffEqCore = "bbf590c4-e513-4bbe-9b18-05decba2e5d8"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
 SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Aqua", "Pkg", "SafeTestsets", "SciMLTesting", "OrdinaryDiffEq", "Test"]
+test = ["Aqua", "Pkg", "SafeTestsets", "SciMLTesting", "OrdinaryDiffEq", "OrdinaryDiffEqCore", "Test"]

@@ -16,7 +16,7 @@ function solve_model(name, parser; tspan = (0.0, 10.0), alg = Tsit5())
     return sys, solve(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
 end
 
-final(sol, sys, name) = sol[getproperty(sys, Symbol(name))][end]
+final(sol, sys, name) = sol(sol.t[end]; idxs = getproperty(sys, Symbol(name)))
 
 @testset "Array variables ($parser)" for parser in (:antlr, :julia)
     @testset "vector states, matrix-vector, for-equations, slices" begin
