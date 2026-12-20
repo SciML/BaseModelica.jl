@@ -56,7 +56,18 @@ run_tests(;
     end,
     groups = Dict(
         "EventSteps" => function ()
-            @safetestset "Event Step Regression Tests" include("test_event_step_regressions.jl")
+            @safetestset "Event Step Regression Tests" begin
+                parts = filter(!isempty, split(get(ENV, "BM_EVENT_STEPS", ""), ','))
+                function select_testset(ex)
+                    if !isempty(parts) && ex isa Expr && ex.head === :macrocall &&
+                            ex.args[1] === Symbol("@testset")
+                        label = string(ex.args[3])
+                        any(part -> occursin(part, label), parts) || return nothing
+                    end
+                    return ex
+                end
+                Base.include(select_testset, @__MODULE__, joinpath(@__DIR__, "test_event_step_regressions.jl"))
+            end
             return nothing
         end,
     ),

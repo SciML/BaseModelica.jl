@@ -252,16 +252,7 @@ file.
 
 ## Known limitations
 
-For models that keep algebraic equations after simplification and have a `when` or
-other event, problem-level `saveat` (including an experiment `Interval`) can make
-`solve(create_odeproblem(file))` throw
-`ArgumentError: range step cannot be zero`. ModelingToolkit appends the parent system's
-algebraic equations to every affect, making it implicit. Upstream ModelingToolkitBase's
-`compile_implicit_affect` forwards the problem's `saveat` to an `ImplicitDiscreteProblem`
-with a zero-length time span. Pass `saveat` to `solve` instead, overriding the
-annotation-derived interval on the problem with an empty vector:
-
-```julia
-prob = create_odeproblem("path/to/model.bmo"; saveat = Float64[])
-sol = solve(prob; saveat = 0.004) # use the model's experiment Interval
-```
+`create_odeproblem` attaches output settings after callback construction. This keeps
+`saveat` and the experiment `Interval` out of zero-duration implicit-affect problems.
+Upstream ModelingToolkitBase still needs to filter save options in
+`compile_implicit_affect` for callers constructing problems through other paths.
