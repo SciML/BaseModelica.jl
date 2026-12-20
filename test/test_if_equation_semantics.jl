@@ -307,8 +307,11 @@ end
               if not p then y = 2; end if;
               """
         )
-        @test_logs (:warn, r"parameters 'p', 'q' select unbalanced if-equation") min_level = Base.CoreLogging.Warn parse_basemodelica(
+        @test_logs (:warn, r"parameters 'p' select unbalanced if-equation") min_level = Base.CoreLogging.Warn parse_basemodelica(
             path; parser, arrays, simplify = false
+        )
+        @test_logs (:warn, r"parameters 'p', 'q' select unbalanced if-equation") min_level = Base.CoreLogging.Warn parse_basemodelica(
+            path; parser, arrays, simplify = false, live_bindings = true
         )
         # Balanced symbolic branches and constants need no structural warning.
         for name in ("T1_tunable_else", "L2_const_noelse")
