@@ -178,17 +178,19 @@ using BaseModelica
 sys = parse_basemodelica("ExampleFirstOrder.bmo")
 ```
 
-To create an ODEProblem using the experiment settings, use `create_odeproblem`
-(subject to the `Interval` limitation above):
+To create an ODEProblem using the experiment settings, use `create_odeproblem`:
 
 ```julia
 using BaseModelica
 
-# Automatically sets tspan, reltol, and saveat (and dtmax for models without states)
-# from the annotation if present
-prob = create_odeproblem("path/to/ExampleFirstOrder.bmo")
+prob = create_odeproblem("ExampleFirstOrder.bmo")
+```
 
-# Solve
+To solve the problem, install and load OrdinaryDiffEq:
+
+```julia
+using OrdinaryDiffEq
+
 sol = solve(prob)
 ```
 

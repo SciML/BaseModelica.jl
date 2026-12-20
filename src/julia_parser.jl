@@ -548,17 +548,17 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
     equation = Delayed()
     initial_equation = Delayed()
     statement = Delayed()
-    statement_block = Star(spc + statement + spc + E";") + spc
+    statement_block = Star(spc + Not(Lookahead(p"annotation\b")) + statement + spc + E";") + spc
     base_partition = Delayed()
     composition = Star(decoration[0:1] + generic_element + E";" + spc) + spc +
         Star(
         (
             spc + e"equation" + spc +
-                Star(spc + (equation | annotation_comment) + E";" + spc)
+                Star(spc + (annotation_comment | equation) + E";" + spc)
         ) |
             (
             e"initial equation" + spc +
-                Star(spc + (initial_equation | annotation_comment) + E";" + spc)
+                Star(spc + (annotation_comment | initial_equation) + E";" + spc)
         ) |
             (
             spc + e"initial"[0:1] + spc + E"algorithm" + statement_block |>
