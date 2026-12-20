@@ -78,6 +78,9 @@ end
             "'x' > 0.5 or (time + 1.0)*1e-12 > 1e-10",
             "'x' > 0.5 and (time + 1.0)*1e-12 < 1e-10",
             "not ('x' <= 0.5 or (time + 1.0)*1e-12 > 1e-10)",
+            "'x' > 0.5 and -(time + 1.0)*1e-12 < 0.0",
+            "'x' > 0.5 or (time + 1.0)*1e-12 < 0.0",
+            "not ('x' <= 0.5 or -(time + 1.0)*1e-12 > 0.0)",
         )
     path = review_model("""
       Real 'x'(start = 0.0, fixed = true);

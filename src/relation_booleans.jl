@@ -101,6 +101,16 @@ function crossing_scale(atom)
     return max(abs(a), abs(b))
 end
 
+relation_root_time(time, stamp) = abs(time - stamp) <= 32eps(Float64) * max(1, abs(time))
+
+function relation_undetermined(distance, scale, just_crossed)
+    # A root's forced direction must survive residual sign noise during the
+    # same event iteration. This wider protection belongs only to that root;
+    # applying it to unrelated small operands would freeze their Booleans.
+    return (distance <= ROOT_TOLERANCE * scale) |
+        (just_crossed & (distance <= ROOT_TOLERANCE * max(1, scale)))
+end
+
 function evaluate_boolean(expr, values)
     value = concrete_value(SymbolicUtils.substitute(expr, values; fold = Val(true)))
     value isa Bool || error("could not evaluate the Boolean expression $expr (got $value)")
@@ -162,10 +172,15 @@ function (update::RelationBooleanUpdate)(modified, observed, ctx, integ)
     natoms = length(update.atoms)
     n = length(update.values)
     old = collect(values(modified))
+    time = observed.time
     # Keep the left limit even when the Boolean root callback precedes when selection.
     if !same_event_time(observed.time, old[n + 1])
-        old[(n + 2):end] = old[1:n]
+        old[(n + 2):(2n + 1)] = old[1:n]
         old[n + 1] = observed.time
+    end
+    for i in keys(update.forced)
+        j = update.crossings[i]
+        j == 0 || (old[2n + 1 + j] = time)
     end
     observed = Base.front(values(observed))
     # observed: the atoms, then |crossing| and the scale of each crossing
@@ -179,8 +194,9 @@ function (update::RelationBooleanUpdate)(modified, observed, ctx, integ)
             substitutions[atom] = Bool(observed[i])
             j = update.crossings[i]
             j == 0 || (
-                undetermined[i] = observed[natoms + j] <=
-                    ROOT_TOLERANCE * observed[natoms + ncross + j]
+                undetermined[i] = relation_undetermined(
+                    observed[natoms + j], observed[natoms + ncross + j],
+                    relation_root_time(time, old[2n + 1 + j]))
             )
         end
     end
@@ -341,12 +357,13 @@ function lower_relation_booleans(eqs, model_name; blocks = WhenBlock[])
         scales = Any[crossing_scale(atoms[findfirst(==(j), crossing_of)]) for j in eachindex(crossings)]
         event_time = only(@discretes($(gensym(:boolean_event_time))(t)))
         snapshots = [only(@discretes($(gensym(:boolean_pre))(t))) for _ in defined]
-        append!(parameters, [event_time; snapshots])
-        append!(bindings, [event_time => -Inf; [p => 0.0 for p in snapshots]])
+        root_times = [only(@discretes($(gensym(:boolean_root_time))(t))) for _ in crossings]
+        append!(parameters, [event_time; snapshots; root_times])
+        append!(bindings, [event_time => -Inf; [p => 0.0 for p in snapshots]; [p => -Inf for p in root_times]])
         for (sym, snapshot) in zip(syms[defined], snapshots)
             relation_boolean_history[sym] = (event_time, snapshot)
         end
-        modified_syms = vcat(syms[defined], [event_time], snapshots)
+        modified_syms = vcat(syms[defined], [event_time], snapshots, root_times)
         modified = NamedTuple{Tuple(Symbol(:b, k) for k in eachindex(modified_syms))}(Tuple(modified_syms))
         observed = NamedTuple{
             Tuple(
@@ -380,11 +397,13 @@ function lower_relation_booleans(eqs, model_name; blocks = WhenBlock[])
                 )
             )
         end
-        # Mismatches of the Booleans whose relations are all away from their roots
+        # Known operands may resolve an expression despite another uncertain
+        # atom. Use the same root protection as the imperative update.
         knowledge = Dict{Any, Any}()
         for (i, atom) in enumerate(atoms)
             j = crossing_of[i]
-            determined = j == 0 ? true : abs(crossings[j]) > ROOT_TOLERANCE * scales[j]
+            determined = j == 0 ? true : !relation_undetermined(
+                abs(crossings[j]), scales[j], relation_root_time(t, root_times[j]))
             knowledge[atom] = (determined & atom, determined & !atom)
         end
         mismatch = sum(eachindex(defined)) do k
