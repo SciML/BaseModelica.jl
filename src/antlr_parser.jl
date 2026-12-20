@@ -1279,6 +1279,8 @@ function visit_functionArguments(visitor::ASTBuilderVisitor, ctx::Py)
     #   | functionPartialApplication (',' functionArgumentsNonFirst)?
     #   | namedArguments
 
+    is_null(ctx.namedArguments()) || unsupported("named function arguments are not supported")
+
     args = []
 
     # Get the first expression
@@ -1305,6 +1307,7 @@ function visit_functionArguments(visitor::ASTBuilderVisitor, ctx::Py)
 end
 
 function collect_functionArgumentsNonFirst!(visitor::ASTBuilderVisitor, ctx::Py, args::Vector)
+    is_null(ctx.namedArguments()) || unsupported("named function arguments are not supported")
     # functionArgumentsNonFirst: functionArgument (',' functionArgumentsNonFirst)?
     #   | namedArguments
     func_arg_ctx = ctx.functionArgument()

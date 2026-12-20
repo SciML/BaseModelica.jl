@@ -329,7 +329,7 @@ end
 
 function eval_AST(
         model::BaseModelicaModel; backend::AbstractDiscreteBackend = MTKEventsBackend(),
-        simplify = true
+        simplify = true, live_bindings = false
     )
     empty!(variable_map)
     empty!(parameter_val_map)
@@ -535,7 +535,7 @@ function eval_AST(
     # symbolic default, which ModelingToolkit turns into a binding: `r` is then recomputed
     # whenever `p` or `q` change, and cannot be set itself. A parameter marked
     # `Evaluate = true` was evaluated at translation, so its value is resolved to a number.
-    for name in evaluated_parameter_names
+    for name in (live_bindings ? evaluated_parameter_names : declared_names)
         sym = variable_map[name]
         haskey(parameter_val_map, sym) || continue
         value = resolve_value(parameter_val_map[sym], parameter_val_map)
@@ -731,14 +731,7 @@ function eval_AST(
     if !isnothing(experiment)
         sys = SymbolicUtils.setmetadata(sys, ExperimentAnnotation, experiment)
     end
-    if simplify === true
-        return compile_system(backend, sys)
-    elseif simplify === false
-        return sys
-    else
-        compiled = simplify(sys)
-        return backend isa MTKEventsBackend ? check_algebraic_crossings(compiled) : compiled
-    end
+    return finish_conversion(sys, backend, simplify)
 end
 
 """
@@ -970,12 +963,24 @@ Convert a parsed `BaseModelicaPackage` into a ModelingToolkit `System`. See
 [`parse_basemodelica`](@ref) for the keyword arguments.
 """
 function baseModelica_to_ModelingToolkit(
-        package::BaseModelicaPackage; discrete_backend = :auto, simplify = true
+        package::BaseModelicaPackage; discrete_backend = :auto, simplify = true, live_bindings = false
     )
     backend = select_backend(discrete_backend)
-    return @lock CONVERSION_LOCK eval_AST(package; backend, simplify)
+    sys = @lock CONVERSION_LOCK eval_AST(package; backend, simplify = false, live_bindings)
+    return finish_conversion(sys, backend, simplify)
 end
 
 # The conversion keeps its state in module-level globals (`variable_map`, ...), so
 # conversions running on several threads at once would overwrite each other's state.
 const CONVERSION_LOCK = ReentrantLock()
+
+function finish_conversion(sys, backend, simplify)
+    if simplify === true
+        return compile_system(backend, sys)
+    elseif simplify === false
+        return sys
+    else
+        compiled = simplify(sys)
+        return backend isa MTKEventsBackend ? check_algebraic_crossings(compiled) : compiled
+    end
+end

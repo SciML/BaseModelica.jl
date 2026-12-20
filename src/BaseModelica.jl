@@ -80,12 +80,10 @@ system = parse_basemodelica(filename)
 """
 function parse_basemodelica(
         filename::AbstractString; parser::Symbol = :antlr, discrete_backend = :auto,
-        simplify = true
+        simplify = true, live_bindings = false
     )
-    return @lock CONVERSION_LOCK begin
-        package = parse_package(filename, parser)
-        baseModelica_to_ModelingToolkit(package; discrete_backend, simplify)
-    end
+    package = parse_package(filename, parser)
+    return baseModelica_to_ModelingToolkit(package; discrete_backend, simplify, live_bindings)
 end
 
 function parse_package(filename::AbstractString, parser::Symbol)
@@ -274,11 +272,11 @@ prob.tspan
 """
 function create_odeproblem(
         filename::AbstractString; parser::Symbol = :antlr, u0 = [], discrete_backend = :auto,
-        simplify = true, kwargs...
+        simplify = true, live_bindings = false, kwargs...
     )
     simplify === false &&
         throw(ArgumentError("create_odeproblem needs a simplified system; pass `simplify = true` or a function"))
-    sys = parse_basemodelica(filename; parser, discrete_backend, simplify)
+    sys = parse_basemodelica(filename; parser, discrete_backend, simplify, live_bindings)
 
     # Experiment settings travel with the system as metadata; explicit keyword arguments
     # take precedence over the defaults derived from them
@@ -297,11 +295,18 @@ function create_odeproblem(
         defaults[:dtmax] = something(interval, (tspan[2] - tspan[1]) / 500)
     end
     defaults = NamedTuple(k => v for (k, v) in defaults if !haskey(kwargs, k))
-    return ODEProblem(
+    options = merge(defaults, (; kwargs...))
+    save_keys = (:saveat, :save_start, :save_end, :save_everystep, :save_idxs, :dense)
+    save_options = (; (k => v for (k, v) in pairs(options) if k in save_keys)...)
+    build_options = (; (k => v for (k, v) in pairs(options) if !(k in save_keys))...)
+    # Implicit affects construct zero-duration problems during ODEProblem creation.
+    # Attach output options afterwards so those internal problems cannot inherit them.
+    prob = ODEProblem(
         sys, u0, tspan;
         missing_guess_value = ModelingToolkitBase.MissingGuessValue.Constant(0.0),
-        defaults..., kwargs...
+        build_options...
     )
+    return SciMLBase.remake(prob; save_options...)
 end
 
 include("precompilation.jl")

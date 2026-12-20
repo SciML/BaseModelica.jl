@@ -199,9 +199,15 @@ function run_statement!(scope, st::BaseModelicaIfStatement, f)
             continue
         end
         # Symbolic condition: evaluate both alternatives and merge with ifelse
-        then_scope = run_statements!(copy(scope), st.branches[i], f)
+        then_scope = copy(scope)
+        with_local_scope(then_scope) do
+            run_statements!(then_scope, st.branches[i], f)
+        end
         rest = BaseModelicaIfStatement(st.conditions[(i + 1):end], st.branches[(i + 1):end])
-        else_scope = run_statement!(copy(scope), rest, f)
+        else_scope = copy(scope)
+        with_local_scope(else_scope) do
+            run_statement!(else_scope, rest, f)
+        end
         for var in union(keys(then_scope), keys(else_scope))
             if haskey(then_scope, var) && haskey(else_scope, var)
                 a, b = then_scope[var], else_scope[var]
