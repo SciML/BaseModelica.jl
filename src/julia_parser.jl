@@ -471,7 +471,7 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
     ) |
         named_arguments
     named_argument = (spc + IDENT + spc + E"=" + spc + function_argument) |>
-        (_ -> unsupported("named function arguments are not supported"))
+        (_ -> BaseModelicaUnsupportedExpression("named function arguments"))
     named_arguments.matcher = named_argument + Star(E"," + named_argument)
     function_partial_applications = E"function" + type_specifier + E"(" +
         named_arguments[0:1] + E")"

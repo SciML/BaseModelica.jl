@@ -173,6 +173,13 @@ end
 @testset "Named function arguments are rejected ($parser)" for parser in (:julia, :antlr)
     for args in ("k = 3.0", "1.0, k = 3.0")
         path = write_package("""
+          function 'f'
+            input Real 'x' = 1.0;
+            input Real 'k' = 2.0;
+            output Real 'y';
+          algorithm
+            'y' := 'x' * 'k';
+          end 'f';
           model 'M'
             Real 'x';
           equation
