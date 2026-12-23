@@ -209,11 +209,17 @@ end
 function BaseModelicaWhenEquation(input_list)
     whens = []
     thens = []
-    for (i, element) in enumerate(input_list)
-        @match element begin
-            ::BMWhen => push!(whens, input_list[i + 1])
-            ::BMThen => push!(thens, input_list[i + 1])
-            _ => nothing
+    expect_condition = false
+    for element in input_list
+        if element isa BMWhen
+            expect_condition = true
+        elseif element isa BMThen
+            push!(thens, [])
+        elseif expect_condition
+            push!(whens, element)
+            expect_condition = false
+        else
+            push!(thens[end], element)
         end
     end
     return BaseModelicaWhenEquation(whens, thens)
@@ -607,10 +613,11 @@ spc = Drop(Star(Space()))
         Star(statement + E";") + NL +
         E"end while"
 
-    when_equation = (E"when" > BMWhen) + spc + expression + spc + (E"then" > BMThen) + spc +
+    when_condition = spc + expression_no_decoration + Drop(decoration[0:1])
+    when_equation = (E"when" > BMWhen) + spc + when_condition + spc + (E"then" > BMThen) + spc +
         Star(equation + E";" + spc) + spc +
         Star(
-        (E"elsewhen" > BMWhen) + spc + expression + spc +
+        (E"elsewhen" > BMWhen) + spc + when_condition + spc +
             (E"then" > BMThen) + spc +
             Star(equation + E";")
     ) + spc +
