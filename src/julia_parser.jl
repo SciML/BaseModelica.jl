@@ -290,7 +290,7 @@ function BaseModelicaComposition(input_list)
             annotation = input
         end
     end
-    return BaseModelicaComposition(components, equations, initial_equations, parameter_equations, annotation)
+    return BaseModelicaComposition(components, equations, initial_equations, parameter_equations, annotation, [])
 end
 
 function BaseModelicaPackage(input_list)
@@ -511,7 +511,7 @@ spc = Drop(Star(Space()))
             (base_prefix[0:1] + type_specifier + class_modification[0:1]) + comment |>
             (
             input_list -> BaseModelicaLongClass(
-                input_list[1].name, "", BaseModelicaComposition([], [], [], [], nothing)
+                input_list[1].name, "", BaseModelicaComposition([], [], [], [], nothing, [])
             )
         )
     )
