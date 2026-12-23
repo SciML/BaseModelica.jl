@@ -254,6 +254,66 @@ PC = BM.ParserCombinator
         @test prob_override.tspan[2] == 2.0  # Still from annotation
     end
 
+    @testset "Scoped Comment Annotations" begin
+        mktempdir() do dir
+            clock_option_path = joinpath(dir, "ClockOption.bmo")
+            write(
+                clock_option_path,
+                """
+                //! base 0.1.0
+                package M
+                  model M
+                    Real x(start = 1.0, fixed = true);
+                  equation
+                    der(x) = -x;
+                  partition"p"Clock'clk'=Clock(1) annotation(__ToolClockOption=1);subpartition('clk')end M;
+                end M;
+                """,
+            )
+            pkg_option = BM.parse_file_julia(clock_option_path)
+            @test isnothing(pkg_option.model.long_class_specifier.composition.annotation)
+            prob_option = BM.create_odeproblem(clock_option_path; parser = :julia)
+            @test prob_option.tspan == (0.0, 1.0)
+            @test !haskey(prob_option.kwargs, :reltol)
+
+            clock_exp_path = joinpath(dir, "ClockExperiment.bmo")
+            write(
+                clock_exp_path,
+                """
+                //! base 0.1.0
+                package M
+                  model M
+                    Real x(start = 1.0, fixed = true);
+                  equation
+                    der(x) = -x;
+                  partition"p"Clock'clk'=Clock(1) annotation(experiment(StopTime=7));subpartition('clk')end M;
+                end M;
+                """,
+            )
+            pkg_exp = BM.parse_file_julia(clock_exp_path)
+            @test isnothing(pkg_exp.model.long_class_specifier.composition.annotation)
+            prob_exp = BM.create_odeproblem(clock_exp_path; parser = :julia)
+            @test prob_exp.tspan == (0.0, 1.0)
+            @test !haskey(prob_exp.kwargs, :reltol)
+        end
+
+        eq_src = """
+        //! base 0.1.0
+        package M
+          model M
+            Real x(start = 1.0, fixed = true);
+          equation
+            der(x) = -x "decay equation" annotation(__ToolEq=1);
+          end M;
+        end M;
+        """
+        pkg_eq = BM.julia_parse_str(eq_src)
+        eq = only(pkg_eq.model.long_class_specifier.composition.equations)
+        @test eq.description isa BM.BaseModelicaString
+        @test occursin("decay equation", eq.description.string)
+        @test isnothing(pkg_eq.model.long_class_specifier.composition.annotation)
+    end
+
     @testset "Cauer Low Pass Filters" begin
         # Test CauerLowPassAnalog
         cauer_analog_path = joinpath(
