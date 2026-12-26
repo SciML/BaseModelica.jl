@@ -415,8 +415,6 @@ spc = Drop(Star(Space()))
         named_arguments
     named_argument = IDENT + E"=" + function_argument
     named_arguments.matcher = named_argument + Star(E"," + named_argument)
-    function_partial_applications = E"function" + type_specifier + E"(" +
-        named_arguments[0:1] + E")"
     for_index = Delayed()
     function_arguments = (
         expression +
