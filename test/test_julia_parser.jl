@@ -77,7 +77,7 @@ PC = BM.ParserCombinator
         newton_path = joinpath(
             dirname(dirname(pathof(BM))), "test", "testfiles", "NewtonCoolingBase.bmo"
         )
-        newton_cooling = BM.parse_file_julia(newton_path)
+        newton_cooling = @inferred BM.parse_file_julia(newton_path)
         @test newton_cooling isa BM.BaseModelicaPackage
         newton_system = BM.baseModelica_to_ModelingToolkit(newton_cooling)
         @test newton_system isa System
