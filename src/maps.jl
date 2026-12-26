@@ -114,8 +114,6 @@ variable_map = Dict()
 # holds parameter values, default values
 parameter_val_map = Dict()
 
-initial_value_map = Dict()
-
 # names of variables that only appear in when-equation bodies (declared as discrete parameters)
 discrete_variable_names = Set{Symbol}()
 
