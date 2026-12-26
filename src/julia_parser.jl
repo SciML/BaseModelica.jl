@@ -162,10 +162,6 @@ function BaseModelicaIfExpression(input_list)
     return BaseModelicaIfExpression(condition_list, expression_list)
 end
 
-function create_component_clause(input_list)
-    #empty
-end
-
 function BaseModelicaArraySubscripts(input::Vector{Any})
     return BaseModelicaArraySubscripts(Tuple(input))
 end
