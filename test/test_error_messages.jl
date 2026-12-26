@@ -49,6 +49,19 @@ using ParserCombinator
         @test isa(result, BaseModelica.BaseModelicaPackage)
     end
 
+    @testset "Numeric conversion errors" begin
+        overflow_model = """
+        package Test
+          model Test
+            Real x;
+          equation
+            x = 1e999;
+          end Test;
+        end Test;
+        """
+        @test_throws ArgumentError BaseModelica.julia_parse_str(overflow_model)
+    end
+
     # Test error at the beginning of file
     @testset "Error at Beginning" begin
         beginning_error = """invalid_start

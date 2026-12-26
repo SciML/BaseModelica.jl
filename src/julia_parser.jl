@@ -712,6 +712,20 @@ end
 Parses a String in to a BaseModelicaPackage.
 """
 function julia_parse_str(data)
+    _, task = make(NoCache, data, base_modelica)
+    try
+        result = once(task)
+        isempty(result) || return only(result)::BaseModelicaPackage
+    catch e
+        if !(e isa ParserCombinator.ParserException && e.msg == "cannot parse")
+            rethrow()
+        end
+    end
+    # Replay failed parses to collect the position used in the diagnostic.
+    return julia_parse_str_with_context(data)
+end
+
+function julia_parse_str_with_context(data)
     debug, task = make(Debug, data, base_modelica; delegate = NoCache)
 
     try
@@ -735,7 +749,7 @@ function julia_parse_str(data)
             throw(ParserCombinator.ParserException(error_msg))
         end
 
-        return only(result)
+        return only(result)::BaseModelicaPackage
     catch e
         if isa(e, ParserCombinator.ParserException) && e.msg == "cannot parse"
             # Generic error - enhance with location information
