@@ -164,10 +164,6 @@ function BaseModelicaIfExpression(input_list)
     return BaseModelicaIfExpression(condition_list, expression_list)
 end
 
-function create_component_clause(input_list)
-    #empty
-end
-
 function BaseModelicaArraySubscripts(input::Vector{Any})
     return BaseModelicaArraySubscripts(Tuple(input))
 end
@@ -473,8 +469,6 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
     named_argument = (spc + IDENT + spc + E"=" + spc + function_argument) |>
         (_ -> BaseModelicaUnsupportedExpression("named function arguments"))
     named_arguments.matcher = named_argument + Star(E"," + named_argument)
-    function_partial_applications = E"function" + type_specifier + E"(" +
-        named_arguments[0:1] + E")"
     for_index = Delayed()
     function_arguments = (
         expression +
@@ -682,10 +676,11 @@ spc = Drop(Star(Space() | p"//[^\r\n]*" | p"/[*]([^*]|[*]+[^*/])*[*]+/"))
     while_statement = E"while" + expression + spc + E"loop" + statement_block +
         E"end" + spc + E"while" |> (_ -> BaseModelicaUnsupportedStatement("while loop"))
 
-    when_equation = (E"when" > BMWhen) + spc + expression + spc + (E"then" > BMThen) + spc +
+    when_condition = spc + expression_no_decoration + Drop(decoration[0:1])
+    when_equation = (E"when" > BMWhen) + spc + when_condition + spc + (E"then" > BMThen) + spc +
         Star(equation + E";" + spc) + spc +
         Star(
-        (E"elsewhen" > BMWhen) + spc + expression + spc +
+        (E"elsewhen" > BMWhen) + spc + when_condition + spc +
             (E"then" > BMThen) + spc +
             Star(equation + E";")
     ) + spc +
@@ -786,6 +781,20 @@ end
 Parses a String in to a BaseModelicaPackage.
 """
 function julia_parse_str(data)
+    _, task = make(NoCache, data, base_modelica)
+    try
+        result = once(task)
+        isempty(result) || return only(result)::BaseModelicaPackage
+    catch e
+        if !(e isa ParserCombinator.ParserException && e.msg == "cannot parse")
+            rethrow()
+        end
+    end
+    # Replay failed parses to collect the position used in the diagnostic.
+    return julia_parse_str_with_context(data)
+end
+
+function julia_parse_str_with_context(data)
     debug, task = make(Debug, data, base_modelica; delegate = NoCache)
 
     try
@@ -809,7 +818,7 @@ function julia_parse_str(data)
             throw(ParserCombinator.ParserException(error_msg))
         end
 
-        return only(result)
+        return only(result)::BaseModelicaPackage
     catch e
         if isa(e, ParserCombinator.ParserException) && e.msg == "cannot parse"
             # Generic error - enhance with location information

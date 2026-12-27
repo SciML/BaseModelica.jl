@@ -825,27 +825,13 @@ function visit_whenEquation(visitor::ASTBuilderVisitor, ctx::Py)
     whens = []
     thens = []
 
-    # Walk the children in order: each 'when'/'elsewhen' keyword starts a branch whose
-    # condition is the next child, followed by that branch's equations.
-    child_count = pyconvert(Int, ctx.getChildCount())
-    i = 0
-    while i < child_count
-        child_text = pyconvert(String, ctx.getChild(i).getText())
-        if child_text == "when" || child_text == "elsewhen"
-            push!(whens, visit_expression(visitor, ctx.getChild(i + 1)))
+    for child in ctx.getChildren()
+        if pyhasattr(child, "expressionNoDecoration")
+            push!(whens, visit_expression(visitor, child))
             push!(thens, [])
-            i += 2
-        elseif child_text == "end"
-            break  # 'end' 'when'
-        elseif child_text == "then" || child_text == ";"
-            i += 1
-        else
-            child = ctx.getChild(i)
-            if pyhasattr(child, "simpleExpression")
-                eq = visit_equation(visitor, child)
-                isnothing(eq) || push!(thens[end], eq)
-            end
-            i += 1
+        elseif pyhasattr(child, "simpleExpression")
+            eq = visit_equation(visitor, child)
+            isnothing(eq) || push!(thens[end], eq)
         end
     end
 

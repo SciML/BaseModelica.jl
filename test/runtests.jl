@@ -10,6 +10,9 @@ end
 
 run_tests(;
     core = function ()
+        if isempty(selected_core_files) || "test_when_branches.jl" in selected_core_files
+            @safetestset "When branch equations" include("test_when_branches.jl")
+        end
         if isempty(selected_core_files) || "test_julia_parser.jl" in selected_core_files
             @safetestset "Julia Parser Tests" include("test_julia_parser.jl")
         end
