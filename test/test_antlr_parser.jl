@@ -6,6 +6,34 @@ using OrdinaryDiffEq
 BM = BaseModelica
 
 @testset "ANTLR Parser Tests" begin
+    @testset "Primary expressions and string comments" begin
+        source = """
+        //! base 0.1.0
+        package 'Visitor'
+          model 'Visitor' "first" + " second"
+            Real 'x';
+          equation
+            der('x') = 'f'();
+            'x' = (1.25);
+            'x' = false;
+            'x' = "text";
+          end 'Visitor';
+        end 'Visitor';
+        """
+        spec = BM.antlr_tree_to_ast(BM.parse_with_antlr(source)).model.long_class_specifier
+        @test spec.description == "first second"
+        @test only(only(spec.composition.components).component_list).comment == ""
+
+        calls, number, boolean, string_eq = (eq.equation for eq in spec.composition.equations)
+        @test calls.lhs.func_name.name == "der"
+        @test only(only(calls.lhs.args.args).ref_list).name == "x"
+        @test calls.rhs.func_name.name == "f"
+        @test isempty(calls.rhs.args.args)
+        @test number.rhs.val == 1.25
+        @test boolean.rhs.val === false
+        @test string_eq.rhs.string == "text"
+    end
+
     @testset "Newton Cooling" begin
         newton_path = joinpath(
             dirname(dirname(pathof(BM))), "test", "testfiles", "NewtonCoolingBase.bmo"
