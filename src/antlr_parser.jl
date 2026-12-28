@@ -1,7 +1,7 @@
 # ANTLR4 Parser Integration for BaseModelica
 # This module uses PythonCall to interface with the ANTLR-generated Python parser
 
-using Libdl
+import Libdl
 
 # Flag to track if ANTLR parser is initialized
 const ANTLR_INITIALIZED = Ref(false)
