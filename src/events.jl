@@ -819,6 +819,25 @@ function has_event_discontinuity(expr)
     return any(has_event_discontinuity, SymbolicUtils.arguments(expr))
 end
 
+function explicit_sign_expression(expr, model)
+    expr = Symbolics.unwrap(expr)
+    SymbolicUtils.iscall(expr) || return true
+    op = SymbolicUtils.operation(expr)
+    (op isa Symbolics.Differential || op isa ModelingToolkit.Pre) && return false
+    if op === sign
+        args = SymbolicUtils.arguments(expr)
+        length(args) == 1 || return false
+        arg = only(args)
+        any(model.when_blocks) do block
+            !isnothing(block.crossing) && !isnothing(proportional_crossing(arg, block.crossing))
+        end && return false
+        return explicit_sign_expression(arg, model)
+    elseif op in (<, <=, >, >=, ==, !=, floor, ceil, div, mod, rem)
+        return false
+    end
+    return all(arg -> explicit_sign_expression(arg, model), SymbolicUtils.arguments(expr))
+end
+
 # Derivatives are event-step unknowns, not state snapshots. MTK cannot freeze
 # their direct reads reliably (including reinit RHSs), even without an alias.
 function reject_body_derivatives(expr)
@@ -889,7 +908,9 @@ function when_body_dependencies(model::DiscreteModel)
         for eq in model.equations, (target, rhs) in ((eq.lhs, eq.rhs), (eq.rhs, eq.lhs))
             any(isequal(target), algebraics) || continue
             any(isequal(target), integer_unknowns) && continue
-            has_event_discontinuity(rhs) && continue
+            if has_event_discontinuity(rhs)
+                explicit_sign_expression(rhs, model) || continue
+            end
             reads = when_body_unknowns!(Any[], rhs, quantities)
             all(v -> any(isequal(v), fixed), reads) && union!(fixed, [target])
         end

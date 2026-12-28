@@ -259,6 +259,19 @@ end
         # its value is numerically ill-defined; without an algebraic event-step
         # solve, reject conservatively rather than asserting a left/right value.
     end
+
+    @testset "P1: positive sign sample away from a coincident root" begin
+        sys, sol = step_solution(
+            """
+                Real 'x'(start = 1.0, fixed = true); Real 'measured';
+                discrete Real 'd'(start = 0.0);
+              equation
+                der('x') = 1.0 + 0.1 * 'd'; 'measured' = sign('x');
+                when time > 0.5 then 'd' = 'measured'; end when;
+            """, parser; stop = 1.0
+        )
+        @test sol(1.0; idxs = sys.d) ≈ 1.0 atol = 1.0e-9
+    end
 end
 
 @testset "Round 11 guard regressions ($parser)" for parser in (:julia, :antlr)

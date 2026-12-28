@@ -1,6 +1,8 @@
 # ANTLR4 Parser Integration for BaseModelica
 # This module uses PythonCall to interface with the ANTLR-generated Python parser
 
+using Libdl
+
 # Flag to track if ANTLR parser is initialized
 const ANTLR_INITIALIZED = Ref(false)
 
@@ -136,13 +138,19 @@ source = read("model.bmo", String)
 parse_tree = parse_with_antlr(source)  # Automatically initializes parser on first call
 ```
 """
+function gil_held()
+    handle = python_library_handle()
+    handle == C_NULL && return false
+    check = Libdl.dlsym(handle, :PyGILState_Check)
+    return ccall(check, Cint, ()) == 1
+end
+
 function parse_with_antlr(input::String)
-    # Python holds its interpreter lock on the main thread; calling it from another thread
-    # crashes the process.
-    Threads.threadid() == 1 || throw(
+    # Check ownership without acquiring the GIL, which could deadlock a waiting caller.
+    gil_held() || throw(
         ArgumentError(
-            "the ANTLR parser calls Python and must run on the main thread (thread 1); " *
-                "use `parser = :julia` to parse BaseModelica files on other threads"
+            "the ANTLR parser calls Python and requires the caller to hold Python's global interpreter lock (GIL); " *
+                "use `PythonCall.GIL.@lock` on worker threads or `parser = :julia`"
         )
     )
     # Lazy initialization - automatically initialize on first use

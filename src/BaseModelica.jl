@@ -13,7 +13,7 @@ using ParserCombinator:
 import ParserCombinator
 using PrecompileTools: @compile_workload, @setup_workload
 const set_name = ParserCombinator.set_name
-using PythonCall: Py, pyconvert, pydict, pyexec, pyhasattr, pyimport, pylen
+using PythonCall: Py, pyconvert, pydict, pyexec, pyhasattr, pyimport, pylen, python_library_handle
 import SciMLBase
 using SciMLBase: ODEProblem, add_tstop!
 import SymbolicIndexingInterface
@@ -42,8 +42,9 @@ Parse a BaseModelica source file into a ModelingToolkit system.
 - `filename::AbstractString`: Path to a BaseModelica source file.
 
 ## Keyword Arguments
-- `parser::Symbol = :antlr`: Parsing backend. `:antlr` uses the bundled ANTLR grammar;
-  `:julia` uses the ParserCombinator implementation.
+- `parser::Symbol = :antlr`: Parsing backend. `:antlr` uses the bundled ANTLR grammar and
+  requires the caller to hold Python's global interpreter lock (use `PythonCall.GIL.@lock`
+  on worker threads); `:julia` uses the ParserCombinator implementation.
 - `discrete_backend = :auto`: How discrete variables and `when` equations are lowered: the
   name of a registered backend, or an [`AbstractDiscreteBackend`](@ref) instance. `:mtk`
   (built in) uses ModelingToolkit symbolic events (`@discretes` updated by callback

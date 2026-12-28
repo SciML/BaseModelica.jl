@@ -96,8 +96,9 @@ How declarations map to ModelingToolkit, and what `remake` can change afterwards
   `AssertionLevel.warning`: logs a warning). One that can never hold is rejected when the
   model is loaded. `assert` in equations is not checked.
 - **Threads**: conversions are serialized by a lock, so `parse_basemodelica` can be called
-  from several tasks. The `:antlr` parser calls Python and only runs on the main thread;
-  use `parser = :julia` elsewhere.
+  from several tasks. The `:antlr` parser calls Python and requires the caller to hold its
+  global interpreter lock; use `PythonCall.GIL.@lock` on worker threads or `parser = :julia`
+  when the lock is not held.
 
 ## Discrete backends
 
@@ -139,8 +140,9 @@ assignments are also rejected, including algebraic and Boolean aliases. This che
 conservatively treats every discrete as potentially changing, even when its assigning
 `when` cannot fire together with the reading `when`. Booleans
 independent of those assignments and explicit `pre(b)` reads remain supported.
-`sign` is event-free (MLS 3.6 §3.7.1, `noEvent` expansion); its value at a coincident root
-is numerically ill-defined, so sign-derived non-state reads are guarded conservatively too.
+`sign` is event-free (MLS 3.6 §3.7.1, `noEvent` expansion). Explicit sign-derived
+signals of states, parameters and time are sampled at the event-step snapshot away from
+the sign discontinuity; ambiguous coincident-root and implicit reads remain guarded.
 Explicit `pre(v)` reads in when-conditions and bodies remain supported.
 Ordinary equations support `pre()` only for a Boolean's self-reference (hysteresis);
 cross-variable reads raise `UnsupportedFeatureError` until they share event pre-values.

@@ -143,9 +143,10 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
         # The conversion state is global: concurrent conversions used to overwrite each
         # other's variables, so bindings lost the parameters they refer to.
         code = """
-        using BaseModelica, ModelingToolkit
+        using BaseModelica, ModelingToolkit, PythonCall
         files = joinpath.($(repr(joinpath(dirname(dirname(pathof(BM))), "test", "testfiles"))),
             ["ParameterBindings.bmo", "DependentBindings.bmo", "CauerLowPassAnalog.bmo"])
+        antlr_file = joinpath($(repr(joinpath(dirname(dirname(pathof(BM))), "test", "testfiles"))), "Experiment.bmo")
         convert(f) = parse_basemodelica(f; parser = :julia, simplify = false, live_bindings = true)
         canonical(sys) = sort([string(k, " => ", v) for (k, v) in ModelingToolkit.bindings(sys)])
         reference = Dict(f => canonical(convert(f)) for f in files)
@@ -158,20 +159,33 @@ parameter_names(sys) = Set(ModelingToolkit.getname.(ModelingToolkit.parameters(s
                 sprint(showerror, e)
             end
         end
-        # The ANTLR parser calls Python, which only works on the main thread
-        antlr = fetch(Threads.@spawn try
-            Threads.threadid() == 1 || parse_basemodelica(files[1]; simplify = false)
-            "main thread"
-        catch e
-            sprint(showerror, e)
-        end)
+        main_antlr = parse_basemodelica(antlr_file; parser = :antlr, simplify = false)
+        main_ok = length(unknowns(main_antlr)) == 1
+        antlr_results = Vector{Any}(undef, Threads.nthreads())
+        PythonCall.GIL.@unlock begin
+            Threads.@threads :static for i in 2:Threads.nthreads()
+                unlocked = try
+                    parse_basemodelica(antlr_file; parser = :antlr, simplify = false)
+                    ""
+                catch e
+                    sprint(showerror, e)
+                end
+                locked = PythonCall.GIL.@lock begin
+                    length(unknowns(parse_basemodelica(antlr_file; parser = :antlr, simplify = false)))
+                end
+                antlr_results[i] = (unlocked, locked)
+            end
+        end
+        workers = antlr_results[2:end]
+        unlocked_ok = length(workers) == 3 && all(worker -> occursin("GIL", worker[1]), workers)
+        locked_ok = length(workers) == 3 && all(worker -> worker[2] == 1, workers)
         println("THREADS ", Threads.nthreads(), " ", count(==(true), results), "/", length(jobs))
-        println("ANTLR ", antlr)
+        println("ANTLR_GIL ", main_ok, " ", unlocked_ok, " ", locked_ok)
         """
         julia = `$(Base.julia_cmd()) --startup-file=no -t 4 --project=$(Base.active_project())`
         output = read(pipeline(`$julia -e $code`; stderr = devnull), String)
         @test occursin("THREADS 4 24/24", output)
-        @test occursin(r"ANTLR (main thread|.*must run on the main thread)", output)
+        @test occursin("ANTLR_GIL true true true", output)
     end
 end
 
