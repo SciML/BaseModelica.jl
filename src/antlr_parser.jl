@@ -227,12 +227,17 @@ function visit_classDefinition(visitor::ASTBuilderVisitor, ctx::Py)
 end
 
 function visit_classSpecifier(visitor::ASTBuilderVisitor, ctx::Py)
-    if !is_null(ctx.longClassSpecifier())
-        return visit_longClassSpecifier(visitor, ctx.longClassSpecifier())
-    elseif !is_null(ctx.shortClassSpecifier())
-        return visit_shortClassSpecifier(visitor, ctx.shortClassSpecifier())
-    elseif !is_null(ctx.derClassSpecifier())
-        return visit_derClassSpecifier(visitor, ctx.derClassSpecifier())
+    long_ctx = ctx.longClassSpecifier()
+    if !is_null(long_ctx)
+        return visit_longClassSpecifier(visitor, long_ctx)
+    end
+    short_ctx = ctx.shortClassSpecifier()
+    if !is_null(short_ctx)
+        return visit_shortClassSpecifier(visitor, short_ctx)
+    end
+    der_ctx = ctx.derClassSpecifier()
+    if !is_null(der_ctx)
+        return visit_derClassSpecifier(visitor, der_ctx)
     end
 end
 
@@ -339,8 +344,9 @@ function visit_composition(visitor::ASTBuilderVisitor, ctx::Py)
         # Handle both single and list cases
         if pyhasattr(annotation_ctx, "__iter__")
             # Multiple annotations - take the last one
-            if pylen(annotation_ctx) > 0
-                annotation = visit_annotationComment(visitor, annotation_ctx[pylen(annotation_ctx) - 1])
+            num_annotations = pylen(annotation_ctx)
+            if num_annotations > 0
+                annotation = visit_annotationComment(visitor, annotation_ctx[num_annotations - 1])
             end
         else
             # Single annotation
@@ -352,10 +358,13 @@ function visit_composition(visitor::ASTBuilderVisitor, ctx::Py)
 end
 
 function visit_genericElement(visitor::ASTBuilderVisitor, ctx::Py)
-    if !is_null(ctx.normalElement())
-        return visit_normalElement(visitor, ctx.normalElement())
-    elseif !is_null(ctx.parameterEquation())
-        return visit_parameterEquation(visitor, ctx.parameterEquation())
+    normal_ctx = ctx.normalElement()
+    if !is_null(normal_ctx)
+        return visit_normalElement(visitor, normal_ctx)
+    end
+    parameter_ctx = ctx.parameterEquation()
+    if !is_null(parameter_ctx)
+        return visit_parameterEquation(visitor, parameter_ctx)
     end
 end
 
@@ -436,13 +445,15 @@ function visit_declaration(visitor::ASTBuilderVisitor, ctx::Py)
     ident = [BaseModelicaIdentifier(get_text(ctx.IDENT()))]
 
     array_subs = nothing
-    if !is_null(ctx.arraySubscripts())
-        array_subs = visit_arraySubscripts(visitor, ctx.arraySubscripts())
+    array_subs_ctx = ctx.arraySubscripts()
+    if !is_null(array_subs_ctx)
+        array_subs = visit_arraySubscripts(visitor, array_subs_ctx)
     end
 
     modification = nothing
-    if !is_null(ctx.modification())
-        mod = visit_modification(visitor, ctx.modification())
+    mod_ctx = ctx.modification()
+    if !is_null(mod_ctx)
+        mod = visit_modification(visitor, mod_ctx)
         if !isnothing(mod)
             modification = [mod]
         end
@@ -458,10 +469,11 @@ function visit_modification(visitor::ASTBuilderVisitor, ctx::Py)
 
     # Parse class modifications (the argument list in parentheses)
     class_mods = []
-    if !is_null(ctx.classModification())
-        class_mod_ctx = ctx.classModification()
-        if !is_null(class_mod_ctx.argumentList())
-            class_mods = visit_argumentList(visitor, class_mod_ctx.argumentList())
+    class_mod_ctx = ctx.classModification()
+    if !is_null(class_mod_ctx)
+        args_ctx = class_mod_ctx.argumentList()
+        if !is_null(args_ctx)
+            class_mods = visit_argumentList(visitor, args_ctx)
         end
     end
 
@@ -515,8 +527,9 @@ function visit_argument(visitor::ASTBuilderVisitor, ctx::Py)
 
     # Get the modification (if present)
     mod = nothing
-    if !is_null(elem_mod_ctx.modification())
-        mod = visit_modification(visitor, elem_mod_ctx.modification())
+    mod_ctx = elem_mod_ctx.modification()
+    if !is_null(mod_ctx)
+        mod = visit_modification(visitor, mod_ctx)
     end
 
     return BaseModelicaClassModificationArg(name, mod)
@@ -549,8 +562,9 @@ function visit_parameterEquation(visitor::ASTBuilderVisitor, ctx::Py)
     # parameterEquation: 'parameter' 'equation' guessValue '=' (expression | prioritizeExpression) comment
     comp_ref = visit_guessValue(visitor, ctx.guessValue())
 
-    if !is_null(ctx.expression())
-        expr = visit_expression(visitor, ctx.expression())
+    expr_ctx = ctx.expression()
+    if !is_null(expr_ctx)
+        expr = visit_expression(visitor, expr_ctx)
     else
         expr = visit_prioritizeExpression(visitor, ctx.prioritizeExpression())
     end
@@ -580,12 +594,17 @@ function visit_equation(visitor::ASTBuilderVisitor, ctx::Py)
     # equation: decoration? (simpleExpression decoration? ('=' expression)?
     #   | ifEquation | forEquation | whenEquation) comment
 
-    if !is_null(ctx.ifEquation())
-        return visit_ifEquation(visitor, ctx.ifEquation())
-    elseif !is_null(ctx.forEquation())
-        return visit_forEquation(visitor, ctx.forEquation())
-    elseif !is_null(ctx.whenEquation())
-        return visit_whenEquation(visitor, ctx.whenEquation())
+    if_ctx = ctx.ifEquation()
+    if !is_null(if_ctx)
+        return visit_ifEquation(visitor, if_ctx)
+    end
+    for_ctx = ctx.forEquation()
+    if !is_null(for_ctx)
+        return visit_forEquation(visitor, for_ctx)
+    end
+    when_ctx = ctx.whenEquation()
+    if !is_null(when_ctx)
+        return visit_whenEquation(visitor, when_ctx)
     else
         # Simple equation
         simple_expr = visit_simpleExpression(visitor, ctx.simpleExpression())
@@ -611,8 +630,9 @@ end
 
 function visit_initialEquation(visitor::ASTBuilderVisitor, ctx::Py)
     # initialEquation: equation | prioritizeEquation
-    if !is_null(ctx.equation())
-        eq = visit_equation(visitor, ctx.equation())
+    eq_ctx = ctx.equation()
+    if !is_null(eq_ctx)
+        eq = visit_equation(visitor, eq_ctx)
         return isnothing(eq) ? nothing : BaseModelicaInitialEquation(eq)
     else
         # prioritizeEquation - skip for now
@@ -750,8 +770,9 @@ end
 
 function visit_expressionNoDecoration(visitor::ASTBuilderVisitor, ctx::Py)
     # expressionNoDecoration: simpleExpression | ifExpression
-    if !is_null(ctx.ifExpression())
-        return visit_ifExpression(visitor, ctx.ifExpression())
+    if_ctx = ctx.ifExpression()
+    if !is_null(if_ctx)
+        return visit_ifExpression(visitor, if_ctx)
     else
         return visit_simpleExpression(visitor, ctx.simpleExpression())
     end
@@ -799,9 +820,10 @@ function visit_simpleExpression(visitor::ASTBuilderVisitor, ctx::Py)
     # simpleExpression: logicalExpression (':' logicalExpression (':' logicalExpression)?)?
     logical_exprs = ctx.logicalExpression()
 
-    if pyconvert(Int, length(logical_exprs)) == 1
+    num_exprs = length(logical_exprs)
+    if num_exprs == 1
         return visit_logicalExpression(visitor, logical_exprs[0])
-    elseif pyconvert(Int, length(logical_exprs)) == 2
+    elseif num_exprs == 2
         # start:stop (default step is 1)
         start_expr = visit_logicalExpression(visitor, logical_exprs[0])
         stop_expr = visit_logicalExpression(visitor, logical_exprs[1])
@@ -818,12 +840,12 @@ end
 function visit_logicalExpression(visitor::ASTBuilderVisitor, ctx::Py)
     # logicalExpression: logicalTerm ('or' logicalTerm)*
     terms = ctx.logicalTerm()
-
-    if pyconvert(Int, length(terms)) == 1
+    num_terms = length(terms)
+    if num_terms == 1
         return visit_logicalTerm(visitor, terms[0])
     else
         result = visit_logicalTerm(visitor, terms[0])
-        for i in 1:(pyconvert(Int, length(terms)) - 1)
+        for i in 1:(num_terms - 1)
             right = visit_logicalTerm(visitor, terms[i])
             result = BaseModelicaOr(result, right)
         end
@@ -834,12 +856,12 @@ end
 function visit_logicalTerm(visitor::ASTBuilderVisitor, ctx::Py)
     # logicalTerm: logicalFactor ('and' logicalFactor)*
     factors = ctx.logicalFactor()
-
-    if pyconvert(Int, length(factors)) == 1
+    num_factors = length(factors)
+    if num_factors == 1
         return visit_logicalFactor(visitor, factors[0])
     else
         result = visit_logicalFactor(visitor, factors[0])
-        for i in 1:(pyconvert(Int, length(factors)) - 1)
+        for i in 1:(num_factors - 1)
             right = visit_logicalFactor(visitor, factors[i])
             result = BaseModelicaAnd(result, right)
         end
@@ -901,11 +923,13 @@ function visit_arithmeticExpression(visitor::ASTBuilderVisitor, ctx::Py)
     # arithmeticExpression: addOperator? term (addOperator term)*
     terms = ctx.term()
     add_ops = ctx.addOperator()
+    num_terms = length(terms)
+    num_ops = length(add_ops)
 
     # Check for leading unary minus
-    has_leading_op = !is_null(add_ops) && pyconvert(Int, length(add_ops)) == pyconvert(Int, length(terms))
+    has_leading_op = num_ops == num_terms
 
-    if pyconvert(Int, length(terms)) == 1 && pyconvert(Int, length(add_ops)) == 0
+    if num_terms == 1 && num_ops == 0
         return visit_term(visitor, terms[0])
     else
         result = nothing
@@ -929,7 +953,6 @@ function visit_arithmeticExpression(visitor::ASTBuilderVisitor, ctx::Py)
         end
 
         # Process remaining terms (using 0-based indexing for Python)
-        num_terms = pyconvert(Int, length(terms))
         while term_idx < num_terms
             op_text = get_text(add_ops[op_idx])
             right_term = visit_term(visitor, terms[term_idx])
@@ -955,13 +978,13 @@ end
 function visit_term(visitor::ASTBuilderVisitor, ctx::Py)
     # term: factor (mulOperator factor)*
     factors = ctx.factor()
-    mul_ops = ctx.mulOperator()
+    num_factors = length(factors)
 
-    if pyconvert(Int, length(factors)) == 1
+    if num_factors == 1
         return visit_factor(visitor, factors[0])
     else
+        mul_ops = ctx.mulOperator()
         result = visit_factor(visitor, factors[0])
-        num_factors = pyconvert(Int, length(factors))
         # Use 0-based indexing for Python lists
         for i in 0:(num_factors - 2)
             op_text = get_text(mul_ops[i])
@@ -1010,51 +1033,58 @@ function visit_primary(visitor::ASTBuilderVisitor, ctx::Py)
     #   | '{' arrayArguments '}'
     #   | 'end'
 
-    if !is_null(ctx.UNSIGNED_NUMBER())
-        num_text = get_text(ctx.UNSIGNED_NUMBER())
+    number_ctx = ctx.UNSIGNED_NUMBER()
+    if !is_null(number_ctx)
+        num_text = get_text(number_ctx)
         return BaseModelicaNumber(parse(Float64, num_text))
-    elseif !is_null(ctx.STRING())
-        str_text = get_text(ctx.STRING())
+    end
+    string_ctx = ctx.STRING()
+    if !is_null(string_ctx)
+        str_text = get_text(string_ctx)
         # Remove quotes
         str_val = str_text[2:(end - 1)]
         return BaseModelicaString(str_val)
-    elseif get_text(ctx) == "false"
+    end
+
+    full_text = get_text(ctx)
+    if full_text == "false"
         return BaseModelicaBool(false)
-    elseif get_text(ctx) == "true"
+    elseif full_text == "true"
         return BaseModelicaBool(true)
-    elseif get_text(ctx) == "end"
+    elseif full_text == "end"
         return BaseModelicaIdentifier("end")
-    elseif !is_null(ctx.functionCallArgs()) && is_null(ctx.componentReference())
+    end
+
+    args_ctx = ctx.functionCallArgs()
+    ref_ctx = ctx.componentReference()
+    has_args = !is_null(args_ctx)
+    has_ref = !is_null(ref_ctx)
+    if !has_ref && has_args
         # Check for der, initial, or pure function calls
         # These appear as: ('der' | 'initial' | 'pure') functionCallArgs
-        full_text = get_text(ctx)
-        if startswith(full_text, "der") || startswith(full_text, "initial") || startswith(full_text, "pure")
-            # Determine which function it is
-            func_name_str = if startswith(full_text, "der")
-                "der"
-            elseif startswith(full_text, "initial")
-                "initial"
-            else
-                "pure"
-            end
-
+        for func_name_str in ("der", "initial", "pure")
+            startswith(full_text, func_name_str) || continue
             func_name = BaseModelicaIdentifier(func_name_str)
-            args = visit_functionCallArgs(visitor, ctx.functionCallArgs())
+            args = visit_functionCallArgs(visitor, args_ctx)
             return BaseModelicaFunctionCall(func_name, args)
         end
-    elseif !is_null(ctx.componentReference())
-        comp_ref = visit_componentReference(visitor, ctx.componentReference())
+        return nothing
+    elseif has_ref
+        comp_ref = visit_componentReference(visitor, ref_ctx)
 
-        if !is_null(ctx.functionCallArgs())
-            args = visit_functionCallArgs(visitor, ctx.functionCallArgs())
+        if has_args
+            args = visit_functionCallArgs(visitor, args_ctx)
             # Extract function name from component reference
             func_name = comp_ref.ref_list[1]  # Simplified - assumes simple name
             return BaseModelicaFunctionCall(func_name, args)
         else
             return comp_ref
         end
-    elseif !is_null(ctx.outputExpressionList())
-        expr_list = visit_outputExpressionList(visitor, ctx.outputExpressionList())
+    end
+
+    output_ctx = ctx.outputExpressionList()
+    if !is_null(output_ctx)
+        expr_list = visit_outputExpressionList(visitor, output_ctx)
         if length(expr_list) == 1
             return expr_list[1]
         else
@@ -1082,10 +1112,11 @@ end
 
 function visit_functionCallArgs(visitor::ASTBuilderVisitor, ctx::Py)
     # functionCallArgs: '(' functionArguments? ')'
-    if is_null(ctx.functionArguments())
+    args_ctx = ctx.functionArguments()
+    if is_null(args_ctx)
         return BaseModelicaFunctionArgs([])
     else
-        return visit_functionArguments(visitor, ctx.functionArguments())
+        return visit_functionArguments(visitor, args_ctx)
     end
 end
 
@@ -1192,23 +1223,10 @@ function visit_stringComment(visitor::ASTBuilderVisitor, ctx::Py)
         return ""
     end
 
-    # Try to get first STRING token to check if any exist
-    first_string = ctx.STRING(0)
-    if is_null(first_string)
-        return ""
-    end
-
-    # Collect all STRING tokens using indexed access
     result = []
-    idx = 0
-    while true
-        string_token = ctx.STRING(idx)
-        if is_null(string_token)
-            break
-        end
+    for string_token in ctx.STRING()
         str_text = get_text(string_token)
         push!(result, str_text[2:(end - 1)])  # Remove quotes
-        idx += 1
     end
 
     return join(result, "")
